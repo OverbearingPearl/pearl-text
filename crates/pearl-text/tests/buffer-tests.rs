@@ -183,3 +183,19 @@ fn given_a_redo_that_waits_when_the_words_are_edited_again_then_the_waiting_edit
         "a redo wrote over the edit made after the undo"
     );
 }
+
+#[rstest]
+fn given_a_mark_just_made_when_it_is_read_then_it_is_the_caret_and_the_selection_is_empty() {
+    let mut buffer = Buffer::new("one two");
+    buffer.set_caret(4);
+    buffer.toggle_mark();
+    assert_eq!(buffer.mark(), Some(4), "the mark was not where it was made");
+    assert_eq!(
+        buffer.selection(),
+        None,
+        "a mark that has not moved is no range yet"
+    );
+    buffer.right();
+    assert_eq!(buffer.selection(), Some((4, 5)));
+    assert_eq!(buffer.mark(), Some(4), "the anchor moved with the caret");
+}

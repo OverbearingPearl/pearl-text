@@ -471,6 +471,14 @@ impl Buffer {
     }
 
     /// The marked range, when one is live and not empty.
+    /// Where the mark is, even when the selection is empty. A style that
+    /// marks and then moves needs the anchor itself: an empty selection is a
+    /// selection of one character to a hand that reads keys, and nothing at
+    /// all to `selection`, which answers in ranges.
+    pub fn mark(&self) -> Option<usize> {
+        self.mark
+    }
+
     pub fn selection(&self) -> Option<(usize, usize)> {
         self.mark?;
         let (from, to) = (self.selection_start(), self.selection_end());
