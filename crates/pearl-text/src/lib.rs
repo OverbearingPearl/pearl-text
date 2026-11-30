@@ -725,12 +725,16 @@ pub fn plain() -> KeyMap {
 
 /// Answer a key for a plain text field: the table's commands, and a printable
 /// character when the table has nothing to say.
-pub fn plain_handle(key: Key, buffer: &mut Buffer, map: &KeyMap) -> Outcome {
-    let mut killed = String::new();
+///
+/// `killed` is the host's, not this call's. A plain table may bind a kill and
+/// a yank, and those are two keypresses: a ring made fresh for each one would
+/// hold nothing by the time the second arrives, and the yank would silently do
+/// nothing. The host keeps the string for as long as it keeps the field.
+pub fn plain_handle(key: Key, buffer: &mut Buffer, map: &KeyMap, killed: &mut String) -> Outcome {
     if let Some(command) = map.on(key) {
         return match command {
             Command::Submit | Command::Leave | Command::Cancel => Outcome::Host(command),
-            other => execute(other, buffer, &mut killed).unwrap_or(Outcome::Ignored),
+            other => execute(other, buffer, killed).unwrap_or(Outcome::Ignored),
         };
     }
     match key.code {
