@@ -175,6 +175,9 @@ pub enum Command {
     // vim's modes
     Normal,
     InsertMode,
+    /// Mark whole lines (`V`): the anchor and the caret are at the ends of the
+    /// lines they sit on, so a marked line is marked to its break.
+    VisualLine,
     Append,
     InsertLineStart,
     AppendLineEnd,
@@ -481,6 +484,16 @@ impl Buffer {
         } else {
             Some(self.caret)
         };
+    }
+
+    /// Plant the anchor at a place that is not the caret.
+    ///
+    /// A style that marks by the line (vim's `V`) marks from the start of one
+    /// line to the end of another, and the caret is at neither end while the
+    /// mark is being moved: the surface draws what `selection` says, so the
+    /// selection is what has to hold the whole lines.
+    pub fn set_mark(&mut self, at: usize) {
+        self.mark = Some(at.min(self.len_chars()));
     }
 
     pub fn clear_mark(&mut self) {
