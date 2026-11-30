@@ -22,7 +22,13 @@ const UNDO_LIMIT: usize = 100;
 /// Deliberately its own type rather than the terminal library's: a crate that
 /// names `crossterm` in its public API is a crate whose users upgrade when
 /// `crossterm` does. A host writes one `From` impl and owns the difference.
+///
+/// Build one with [`Key::new`] or [`Key::ch`] and the modifier methods: a
+/// terminal that reports a key this crate has not met yet (a hyper modifier, a
+/// key kind) is a new field, and the fields are read rather than written so
+/// that adding one is not a break.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Key {
     pub code: Code,
     pub shift: bool,
@@ -31,7 +37,11 @@ pub struct Key {
 }
 
 /// Which key it was, ignoring the modifiers.
+///
+/// A terminal invents keys: this list grows, and a host that matches it writes
+/// a `_` arm for the ones it does not know.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Code {
     Char(char),
     Backspace,
@@ -119,7 +129,12 @@ impl Key {
 /// host can carry out ([`Command::Submit`], [`Command::Leave`],
 /// [`Command::Cancel`]): a host that wants `⏎` to hand a task in, and not to
 /// break a line, rebinds one entry and nothing else.
+///
+/// This is the vocabulary, so it is the list that grows: every feature an
+/// editor gains is a verb here. A host matches it with a `_` arm, which is
+/// what lets a new verb arrive without a new version of every editor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Command {
     // typing
     Insert(char),
@@ -172,6 +187,7 @@ pub enum Command {
 
 /// What an editor did with a key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Outcome {
     /// The words or the caret changed.
     Handled,
