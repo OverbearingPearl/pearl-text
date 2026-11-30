@@ -160,6 +160,10 @@ pub enum Command {
     KillWordBackward,
     CopySelection,
     Yank,
+    /// Put the ring's previous words in place of the ones just yanked
+    /// (`M-y`). The ring is the style's, so this crate answers `Ignored`: a
+    /// style that keeps a ring of its own is what makes it mean anything.
+    YankPop,
     /// Put the ring's words in before the caret (`P`). A host that keeps
     /// whole lines in its own registers decides for itself what "before"
     /// means; this is the plain answer for one that does not.
@@ -889,6 +893,9 @@ pub fn execute(command: Command, buffer: &mut Buffer, killed: &mut String) -> Op
             }
             None => Outcome::Ignored,
         },
+        // The ring's history belongs to a style: this crate has one string
+        // and no notion of what came before it.
+        Command::YankPop => Outcome::Ignored,
         Command::Yank => {
             if killed.is_empty() {
                 Outcome::Ignored
