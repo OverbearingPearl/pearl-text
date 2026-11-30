@@ -162,6 +162,8 @@ pub enum Command {
     Yank,
     Mark,
     Undo,
+    /// Put forward an edit an undo took back (`C-r`, `M-_`).
+    Redo,
     /// Swap the character before the caret with the one at it (`C-t`).
     Transpose,
     /// Break the line at the caret and leave it there (`C-o`).
@@ -317,6 +319,8 @@ pub struct Buffer {
     mark: Option<usize>,
     /// States to come back to, oldest first.
     undo: Vec<(String, usize)>,
+    /// States an undo put aside, newest last: what a redo would put back.
+    redo: Vec<(String, usize)>,
 }
 
 impl Buffer {
@@ -330,6 +334,7 @@ impl Buffer {
             caret,
             mark: None,
             undo: Vec::new(),
+            redo: Vec::new(),
         }
     }
 
@@ -377,11 +382,17 @@ impl Buffer {
             .map_or(self.text.len(), |(at, _)| at)
     }
 
+    /// Keep the state an edit is about to leave behind.
+    ///
+    /// An edit made after an undo is the end of that undone line: the states
+    /// waiting to be redone describe a draft that no longer exists, so they go
+    /// with the edit that replaces them.
     fn remember(&mut self) {
         if self.undo.len() == UNDO_LIMIT {
             self.undo.remove(0);
         }
         self.undo.push((self.text.clone(), self.caret));
+        self.redo.clear();
     }
 
     /// Put text at the caret, replacing the selection when one is live.
@@ -480,9 +491,24 @@ impl Buffer {
         self.mark.is_some()
     }
 
+    /// Take the last edit back, and keep it for a [`Buffer::redo`].
     pub fn undo(&mut self) {
         if let Some((text, caret)) = self.undo.pop() {
-            self.text = text;
+            let left = (std::mem::replace(&mut self.text, text), self.caret);
+            self.redo.push(left);
+            self.caret = caret.min(self.len_chars());
+            self.mark = None;
+        }
+    }
+
+    /// Put back the edit an undo took away, as many times as it was undone.
+    ///
+    /// Redo has no memory of its own: an edit after an undo clears the waiting
+    /// states, so a redo after a fresh edit does nothing.
+    pub fn redo(&mut self) {
+        if let Some((text, caret)) = self.redo.pop() {
+            let left = (std::mem::replace(&mut self.text, text), self.caret);
+            self.undo.push(left);
             self.caret = caret.min(self.len_chars());
             self.mark = None;
         }
@@ -860,6 +886,10 @@ pub fn execute(command: Command, buffer: &mut Buffer, killed: &mut String) -> Op
         }
         Command::Undo => {
             buffer.undo();
+            Outcome::Handled
+        }
+        Command::Redo => {
+            buffer.redo();
             Outcome::Handled
         }
         _ => return None,

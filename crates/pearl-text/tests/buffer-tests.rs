@@ -154,3 +154,32 @@ fn given_the_shared_help_when_it_is_read_then_it_names_the_keys_every_style_answ
         "a row has no sentence"
     );
 }
+
+#[rstest]
+fn given_an_edit_that_was_taken_back_when_it_is_put_forward_again_then_the_words_come_back() {
+    let mut buffer = Buffer::new("one");
+    buffer.insert(" and two");
+    buffer.undo();
+    assert_eq!(buffer.text(), "one", "the undo did not take the words back");
+    buffer.redo();
+    assert_eq!(buffer.text(), "one and two");
+    assert_eq!(
+        buffer.caret(),
+        11,
+        "redo left the caret where the undo had put it"
+    );
+}
+
+#[rstest]
+fn given_a_redo_that_waits_when_the_words_are_edited_again_then_the_waiting_edit_is_gone() {
+    let mut buffer = Buffer::new("one");
+    buffer.insert(" and two");
+    buffer.undo();
+    buffer.insert(" alone");
+    buffer.redo();
+    assert_eq!(
+        buffer.text(),
+        "one alone",
+        "a redo wrote over the edit made after the undo"
+    );
+}
