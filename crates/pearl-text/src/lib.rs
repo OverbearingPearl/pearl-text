@@ -160,6 +160,10 @@ pub enum Command {
     KillWordBackward,
     CopySelection,
     Yank,
+    /// Put the ring's words in before the caret (`P`). A host that keeps
+    /// whole lines in its own registers decides for itself what "before"
+    /// means; this is the plain answer for one that does not.
+    PasteBefore,
     Mark,
     Undo,
     /// Put forward an edit an undo took back (`C-r`, `M-_`).
@@ -886,6 +890,14 @@ pub fn execute(command: Command, buffer: &mut Buffer, killed: &mut String) -> Op
             None => Outcome::Ignored,
         },
         Command::Yank => {
+            if killed.is_empty() {
+                Outcome::Ignored
+            } else {
+                buffer.insert(killed);
+                Outcome::Handled
+            }
+        }
+        Command::PasteBefore => {
             if killed.is_empty() {
                 Outcome::Ignored
             } else {
