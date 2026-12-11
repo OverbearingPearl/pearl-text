@@ -255,3 +255,58 @@ fn given_chinese_when_searching_then_matches_are_counted_in_characters() {
         "the match is a range of characters, not bytes"
     );
 }
+
+#[rstest]
+fn given_a_search_query_when_its_replacement_is_read_then_there_is_none() {
+    let query = pearl_text::Query::new("I-search: ", false);
+    assert_eq!(query.prompt(), "I-search: ");
+    assert_eq!(query.text(), "");
+    assert_eq!(query.replacement(), None, "a search has no second half");
+}
+
+#[rstest]
+fn given_a_substitution_query_when_both_halves_are_typed_then_they_stay_apart() {
+    let mut query = pearl_text::Query::new_replace(":s/", false);
+    for c in "one".chars() {
+        query.push(c);
+    }
+    for c in "two".chars() {
+        query.push_replacement(c);
+    }
+    query.push_replacement('!');
+    query.pop_replacement();
+    assert_eq!(query.text(), "one");
+    assert_eq!(query.replacement(), Some("two"));
+    assert!(!query.is_empty());
+}
+
+#[rstest]
+fn given_a_search_query_when_replacement_keys_arrive_then_it_stays_a_search() {
+    let mut query = pearl_text::Query::new("/", false);
+    query.push_replacement('x');
+    query.pop_replacement();
+    assert_eq!(query.replacement(), None, "a search never grows a second half");
+}
+
+#[rstest]
+fn given_repeated_text_when_find_all_runs_then_every_nonoverlapping_match_is_returned() {
+    let chars: Vec<char> = "one two one one".chars().collect();
+    let needle: Vec<char> = "one".chars().collect();
+    assert_eq!(
+        pearl_text::find_all(&chars, &needle),
+        vec![(0, 3), (8, 11), (12, 15)]
+    );
+}
+
+#[rstest]
+fn given_an_empty_needle_when_find_all_runs_then_nothing_is_returned() {
+    let chars: Vec<char> = "one two".chars().collect();
+    assert!(pearl_text::find_all(&chars, &[]).is_empty());
+}
+
+#[rstest]
+fn given_chinese_when_find_all_runs_then_matches_are_character_ranges() {
+    let chars: Vec<char> = "队列任务队列".chars().collect();
+    let needle: Vec<char> = "队列".chars().collect();
+    assert_eq!(pearl_text::find_all(&chars, &needle), vec![(0, 2), (4, 6)]);
+}

@@ -943,19 +943,36 @@ pub fn execute(command: Command, buffer: &mut Buffer, killed: &mut String) -> Op
 /// separator the style writes between the prompt and the query; the text is
 /// what the hand has typed so far; the direction says which way the caret
 /// will travel. A host draws `prompt` followed by `text`.
+///
+/// A substitution is a query with a second half: the replacement. The two
+/// halves stay apart here, so a host can draw both without guessing at a
+/// separator hidden in the text. A plain search has no replacement at all.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Query {
     prompt: &'static str,
     text: String,
+    replacement: Option<String>,
     backward: bool,
 }
 
 impl Query {
-    /// A fresh query, with nothing typed yet.
+    /// A fresh search, with nothing typed yet and no replacement half.
     pub fn new(prompt: &'static str, backward: bool) -> Self {
         Self {
             prompt,
             text: String::new(),
+            replacement: None,
+            backward,
+        }
+    }
+
+    /// A fresh substitution: search and replacement are two halves the hand
+    /// fills in turn.
+    pub fn new_replace(prompt: &'static str, backward: bool) -> Self {
+        Self {
+            prompt,
+            text: String::new(),
+            replacement: Some(String::new()),
             backward,
         }
     }
@@ -965,9 +982,15 @@ impl Query {
         self.prompt
     }
 
-    /// The characters typed into the query so far.
+    /// The characters typed into the search half so far.
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    /// The replacement half, when this query is a substitution. A plain
+    /// search answers `None`, even if replacement keys arrive.
+    pub fn replacement(&self) -> Option<&str> {
+        self.replacement.as_deref()
     }
 
     pub fn backward(&self) -> bool {
@@ -983,9 +1006,24 @@ impl Query {
         self.text.push(c);
     }
 
-    /// Take the last character back, or nothing when the query is empty.
+    /// Take the last character back from the search, or nothing when empty.
     pub fn pop(&mut self) {
         self.text.pop();
+    }
+
+    /// Add one character to the replacement half, when there is one.
+    pub fn push_replacement(&mut self, c: char) {
+        if let Some(replacement) = self.replacement.as_mut() {
+            replacement.push(c);
+        }
+    }
+
+    /// Take the last character back from the replacement half, when there is
+    /// one.
+    pub fn pop_replacement(&mut self) {
+        if let Some(replacement) = self.replacement.as_mut() {
+            replacement.pop();
+        }
     }
 }
 
@@ -1013,6 +1051,27 @@ pub fn find(chars: &[char], needle: &[char], from: usize, backward: bool) -> Opt
             .or_else(|| (0..from).find(|&i| at(i)))
     }
     .map(|start| (start, start + needle.len()))
+}
+
+/// Every non-overlapping match of `needle` in `chars`, left to right, as
+/// character ranges. Substitution uses this to rewrite a stretch from the
+/// end, so writing one match cannot move the ranges still to come. An empty
+/// needle matches nothing.
+pub fn find_all(chars: &[char], needle: &[char]) -> Vec<(usize, usize)> {
+    if needle.is_empty() || needle.len() > chars.len() {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    let mut at = 0;
+    while at + needle.len() <= chars.len() {
+        if chars.get(at..at + needle.len()) == Some(needle) {
+            found.push((at, at + needle.len()));
+            at += needle.len();
+        } else {
+            at += 1;
+        }
+    }
+    found
 }
 
 /// The keys every style shares, and the ones a plain terminal answers. They are
