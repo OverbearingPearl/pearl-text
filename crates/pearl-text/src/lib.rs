@@ -937,6 +937,84 @@ pub fn execute(command: Command, buffer: &mut Buffer, killed: &mut String) -> Op
     Some(outcome)
 }
 
+/// One query being typed, shared by the styles so a host reads one shape no
+/// matter which editor is holding the keys. The prompt is what the style
+/// calls itself (`/` in vim, `I-search: ` in emacs), including whatever
+/// separator the style writes between the prompt and the query; the text is
+/// what the hand has typed so far; the direction says which way the caret
+/// will travel. A host draws `prompt` followed by `text`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Query {
+    prompt: &'static str,
+    text: String,
+    backward: bool,
+}
+
+impl Query {
+    /// A fresh query, with nothing typed yet.
+    pub fn new(prompt: &'static str, backward: bool) -> Self {
+        Self {
+            prompt,
+            text: String::new(),
+            backward,
+        }
+    }
+
+    /// What the style calls its prompt, for the host to draw.
+    pub fn prompt(&self) -> &'static str {
+        self.prompt
+    }
+
+    /// The characters typed into the query so far.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub fn backward(&self) -> bool {
+        self.backward
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.text.is_empty()
+    }
+
+    /// Add one character to what is being searched for.
+    pub fn push(&mut self, c: char) {
+        self.text.push(c);
+    }
+
+    /// Take the last character back, or nothing when the query is empty.
+    pub fn pop(&mut self) {
+        self.text.pop();
+    }
+}
+
+/// Where the next match of `needle` lives in `chars`, as a character range.
+/// A forward search starts at `from` and wraps to the beginning; a backward
+/// one starts strictly before `from` and wraps to the end. An empty needle
+/// matches nothing: a query the hand has not filled in must not move the
+/// caret on every key.
+pub fn find(chars: &[char], needle: &[char], from: usize, backward: bool) -> Option<(usize, usize)> {
+    if needle.is_empty() || needle.len() > chars.len() {
+        return None;
+    }
+    let at = |start: usize| {
+        chars
+            .get(start..start + needle.len())
+            .is_some_and(|slice| slice == needle)
+    };
+    if backward {
+        let from = from.min(chars.len());
+        (0..from).rev().find(|&i| at(i))
+    } else {
+        let from = from.min(chars.len());
+        (from..chars.len())
+            .find(|&i| at(i))
+            .or_else(|| (0..from).find(|&i| at(i)))
+    }
+    .map(|start| (start, start + needle.len()))
+}
+
 /// The keys every style shares, and the ones a plain terminal answers. They are
 /// this crate's own document: a host decides whether to print them, and where.
 pub fn help() -> Vec<(&'static str, &'static str)> {

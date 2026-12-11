@@ -199,3 +199,59 @@ fn given_a_mark_just_made_when_it_is_read_then_it_is_the_caret_and_the_selection
     assert_eq!(buffer.selection(), Some((4, 5)));
     assert_eq!(buffer.mark(), Some(4), "the anchor moved with the caret");
 }
+
+#[rstest]
+fn given_words_when_searching_forward_then_the_next_match_is_found() {
+    let chars: Vec<char> = "one two one two".chars().collect();
+    let needle: Vec<char> = "one".chars().collect();
+    assert_eq!(
+        pearl_text::find(&chars, &needle, 1, false),
+        Some((8, 11)),
+        "a search from inside the first word wraps to the next one"
+    );
+}
+
+#[rstest]
+fn given_words_when_searching_backward_then_the_previous_match_is_found() {
+    let chars: Vec<char> = "one two one two".chars().collect();
+    let needle: Vec<char> = "one".chars().collect();
+    assert_eq!(
+        pearl_text::find(&chars, &needle, 10, true),
+        Some((8, 11)),
+        "a search back from inside the second word finds that word"
+    );
+    assert_eq!(
+        pearl_text::find(&chars, &needle, 8, true),
+        Some((0, 3)),
+        "a search back from the start of the second word wraps to the first"
+    );
+}
+
+#[rstest]
+fn given_no_match_when_searching_then_nothing_is_found() {
+    let chars: Vec<char> = "one two".chars().collect();
+    let needle: Vec<char> = "zzz".chars().collect();
+    assert_eq!(pearl_text::find(&chars, &needle, 0, false), None);
+}
+
+#[rstest]
+fn given_an_empty_needle_when_searching_then_nothing_is_found() {
+    let chars: Vec<char> = "one two".chars().collect();
+    let needle: Vec<char> = Vec::new();
+    assert_eq!(
+        pearl_text::find(&chars, &needle, 0, false),
+        None,
+        "an empty query must not move the caret on every key"
+    );
+}
+
+#[rstest]
+fn given_chinese_when_searching_then_matches_are_counted_in_characters() {
+    let chars: Vec<char> = "任务队列任务".chars().collect();
+    let needle: Vec<char> = "队列".chars().collect();
+    assert_eq!(
+        pearl_text::find(&chars, &needle, 0, false),
+        Some((2, 4)),
+        "the match is a range of characters, not bytes"
+    );
+}
