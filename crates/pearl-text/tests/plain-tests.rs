@@ -5,11 +5,11 @@
 //! comes out has to be able to come back, which means the ring outlives one
 //! keypress.
 
-use pearl_text::{plain, plain_handle, Buffer, Command, Key, Outcome};
+use pearl_text::{Buffer, Command, Key, Outcome, plain, plain_handle};
 
 #[test]
 fn given_a_plain_field_that_binds_kill_and_yank_when_a_line_is_killed_and_yanked_then_the_words_come_back()
-{
+ {
     let map = plain()
         .bind(Key::ch('k').ctrl(), Command::KillToLineEnd)
         .bind(Key::ch('y').ctrl(), Command::Yank);

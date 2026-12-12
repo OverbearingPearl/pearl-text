@@ -163,7 +163,10 @@ fn given_the_shared_help_when_the_line_break_row_is_read_then_it_names_only_ente
         .find(|(_, said)| *said == "break the line")
         .expect("the help has no line-break row");
     assert_eq!(*keys, "S-⏎|M-⏎", "the line-break row names {keys:?}");
-    assert!(!keys.contains("C-j"), "C-j cannot break a line here: {keys}");
+    assert!(
+        !keys.contains("C-j"),
+        "C-j cannot break a line here: {keys}"
+    );
 }
 
 #[rstest]
@@ -296,7 +299,11 @@ fn given_a_search_query_when_replacement_keys_arrive_then_it_stays_a_search() {
     let mut query = pearl_text::Query::new("/", false);
     query.push_replacement('x');
     query.pop_replacement();
-    assert_eq!(query.replacement(), None, "a search never grows a second half");
+    assert_eq!(
+        query.replacement(),
+        None,
+        "a search never grows a second half"
+    );
 }
 
 #[rstest]

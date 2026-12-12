@@ -1040,7 +1040,12 @@ impl Query {
 /// one starts strictly before `from` and wraps to the end. An empty needle
 /// matches nothing: a query the hand has not filled in must not move the
 /// caret on every key.
-pub fn find(chars: &[char], needle: &[char], from: usize, backward: bool) -> Option<(usize, usize)> {
+pub fn find(
+    chars: &[char],
+    needle: &[char],
+    from: usize,
+    backward: bool,
+) -> Option<(usize, usize)> {
     if needle.is_empty() || needle.len() > chars.len() {
         return None;
     }
