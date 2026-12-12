@@ -26,6 +26,18 @@ arrives without a new release of the host.
 A change that cannot be an addition is `0.2.0`, and its notes say the one line
 a host edits.
 
+## Searching with a pattern
+
+`find` and `find_all` match a needle literally. A style that needs patterns
+compiles one with `Pattern::compile` and gets a single, dependency-free
+dialect shared by every editor: `.`, `^`, `$`, `*`, `+`, `?`, `{m,n}`, `[abc]`,
+`(...)`, `|` and escaped punctuation. The traditional `\(`, `\)`, `\|` and
+`\{` spellings are accepted as aliases. There are no magic levels,
+backreferences, lookaround or POSIX classes; a pattern outside the dialect is
+refused with `PatternError` rather than matching something unexpected.
+`Pattern::find` and `Pattern::find_all` keep the same character ranges, wrap
+rules and empty-pattern behaviour as the literal functions.
+
 ## Building
 
 ```

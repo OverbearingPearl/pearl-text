@@ -12,6 +12,14 @@
 //! Positions are counted in characters, never bytes. A title in Chinese is
 //! one character per cell, and a caret counted in bytes lands in the middle
 //! of one.
+//!
+//! Search is literal by default: [`find`] and [`find_all`] take a needle and
+//! match it exactly. [`Pattern`] is the opt-in alternative -- one small,
+//! dependency-free dialect shared by every editor style, never a full regex.
+
+mod pattern;
+
+pub use pattern::{Pattern, PatternError};
 
 /// How many edits a buffer remembers. A draft is a paragraph, not a file: a
 /// hand that has taken back one line is not about to walk back thirty.
