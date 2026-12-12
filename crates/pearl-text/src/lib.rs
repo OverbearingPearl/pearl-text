@@ -1083,7 +1083,7 @@ pub fn help() -> Vec<(&'static str, &'static str)> {
         ("Home|End", "the start and the end of the line"),
         ("\u{232b}|Del", "erase behind and ahead of the caret"),
         ("\u{23ce}", "hand the words in"),
-        ("S-\u{23ce}|M-\u{23ce}|C-j", "break the line"),
+        ("S-\u{23ce}|M-\u{23ce}", "break the line"),
         ("Tab|\u{241b}", "leave the words, and put them down"),
     ]
 }

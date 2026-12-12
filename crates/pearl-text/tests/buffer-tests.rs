@@ -156,6 +156,17 @@ fn given_the_shared_help_when_it_is_read_then_it_names_the_keys_every_style_answ
 }
 
 #[rstest]
+fn given_the_shared_help_when_the_line_break_row_is_read_then_it_names_only_enter_chords() {
+    let rows = pearl_text::help();
+    let (keys, said) = rows
+        .iter()
+        .find(|(_, said)| *said == "break the line")
+        .expect("the help has no line-break row");
+    assert_eq!(*keys, "S-⏎|M-⏎", "the line-break row names {keys:?}");
+    assert!(!keys.contains("C-j"), "C-j cannot break a line here: {keys}");
+}
+
+#[rstest]
 fn given_an_edit_that_was_taken_back_when_it_is_put_forward_again_then_the_words_come_back() {
     let mut buffer = Buffer::new("one");
     buffer.insert(" and two");
