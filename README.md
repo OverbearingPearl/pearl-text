@@ -35,3 +35,13 @@ make test     # the stories in crates/*/tests/
 
 The suite arrives as a subtree in `ci/` and is shared with the other crates of
 this family; `config/ci.toml` is this repository's own.
+
+## In the family
+
+- **Built on:** nothing -- this is the ground the others stand on.
+- **Used by:** [pearl-vim](https://crates.io/crates/pearl-vim),
+  [pearl-emacs](https://crates.io/crates/pearl-emacs),
+  [pearl-keys-playground](https://crates.io/crates/pearl-keys-playground),
+  and the editors inside [pearl-agent](https://crates.io/crates/pearl-agent).
+
+See [the family map](https://github.com/OverbearingPearl/pearl-agent#the-family) for the whole set.

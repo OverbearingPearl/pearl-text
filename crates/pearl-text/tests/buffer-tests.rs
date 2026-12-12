@@ -158,7 +158,7 @@ fn given_the_shared_help_when_it_is_read_then_it_names_the_keys_every_style_answ
 #[rstest]
 fn given_the_shared_help_when_the_line_break_row_is_read_then_it_names_only_enter_chords() {
     let rows = pearl_text::help();
-    let (keys, said) = rows
+    let (keys, _) = rows
         .iter()
         .find(|(_, said)| *said == "break the line")
         .expect("the help has no line-break row");
