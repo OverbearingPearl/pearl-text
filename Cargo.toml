@@ -11,7 +11,7 @@ repository = "https://github.com/OverbearingPearl/pearl-text"
 authors = ["OverbearingPearl"]
 
 [workspace.dependencies]
-rstest = "0.26"
+rstest = "0.29"
 
 [profile.dev.package."*"]
 debug = 0
