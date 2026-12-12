@@ -13,6 +13,9 @@ authors = ["OverbearingPearl"]
 [workspace.dependencies]
 rstest = "0.26"
 
+[profile.dev.package."*"]
+debug = 0
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
