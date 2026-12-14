@@ -2,35 +2,96 @@
 //! state of one draft: the characters, the caret, a live selection and the
 //! edits that can still be taken back. It knows nothing about keys or screens.
 
+use std::collections::VecDeque;
+use std::ops::Range;
+
 /// How many edits a buffer remembers. A draft is a paragraph, not a file: a
 /// hand that has taken back one line is not about to walk back thirty.
 const UNDO_LIMIT: usize = 100;
 
+/// Replace a byte range with the words that used to be there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Change {
+    bytes: Range<usize>,
+    words: String,
+}
+
+impl Change {
+    fn apply(&self, text: &mut String) {
+        text.replace_range(self.bytes.clone(), &self.words);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Edit {
+    /// Applied last to first. Normally just one change.
+    changes: Vec<Change>,
+    caret: usize,
+    caret_byte: usize,
+    len_chars: usize,
+}
+
+type History = VecDeque<Edit>;
+
 /// The text being written, and where the writing is.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Eq)]
 pub struct Buffer {
     text: String,
+    len_chars: usize,
     caret: usize,
+    /// UTF-8 boundary of the caret, so local edits need no prefix scan.
+    caret_byte: usize,
     /// Where a selection was planted, when one is live.
     mark: Option<usize>,
-    /// States to come back to, oldest first.
-    undo: Vec<(String, usize)>,
-    /// States an undo put aside, newest last: what a redo would put back.
-    redo: Vec<(String, usize)>,
+    undo: History,
+    redo: History,
+}
+
+impl PartialEq for Buffer {
+    fn eq(&self, other: &Self) -> bool {
+        self.text == other.text
+            && self.caret == other.caret
+            && self.mark == other.mark
+            && self.same_history(&self.undo, &other.undo)
+            && self.same_history(&self.redo, &other.redo)
+    }
 }
 
 impl Buffer {
+    // Different replacements can lead through exactly the same drafts.
+    fn same_history(&self, left: &History, right: &History) -> bool {
+        if left.len() != right.len() {
+            return false;
+        }
+        if left == right {
+            return true;
+        }
+        let mut a = self.text.clone();
+        let mut b = self.text.clone();
+        left.iter().zip(right).rev().all(|(x, y)| {
+            for change in x.changes.iter().rev() {
+                change.apply(&mut a);
+            }
+            for change in y.changes.iter().rev() {
+                change.apply(&mut b);
+            }
+            x.caret == y.caret && a == b
+        })
+    }
+
     /// A buffer that starts from what is already there, with the caret at the
     /// end: rewriting a task begins wherever the old words ended.
     pub fn new(text: impl Into<String>) -> Self {
         let text = text.into();
         let caret = text.chars().count();
         Self {
+            caret_byte: text.len(),
+            len_chars: caret,
             text,
             caret,
             mark: None,
-            undo: Vec::new(),
-            redo: Vec::new(),
+            undo: History::new(),
+            redo: History::new(),
         }
     }
 
@@ -54,7 +115,7 @@ impl Buffer {
     /// a host restoring a caret it kept; motions keep the mark, because a
     /// planted mark is a region the next motion extends.
     pub fn set_caret(&mut self, at: usize) {
-        self.caret = at.min(self.len_chars());
+        self.move_to(at.min(self.len_chars()));
         self.mark = None;
     }
 
@@ -64,7 +125,7 @@ impl Buffer {
     }
 
     pub fn len_chars(&self) -> usize {
-        self.text.chars().count()
+        self.len_chars
     }
 
     fn chars(&self) -> Vec<char> {
@@ -72,33 +133,85 @@ impl Buffer {
     }
 
     fn byte_at(&self, caret: usize) -> usize {
-        self.text
+        if self.len_chars == self.text.len() {
+            return caret;
+        }
+        if caret == self.caret {
+            return self.caret_byte;
+        }
+        if caret == self.len_chars {
+            return self.text.len();
+        }
+        if caret > self.caret && self.len_chars - caret < caret - self.caret {
+            return self
+                .text
+                .char_indices()
+                .rev()
+                .nth(self.len_chars - caret - 1)
+                .map_or(0, |(at, _)| at);
+        }
+        if caret < self.caret && self.caret - caret <= caret {
+            return self.text[..self.caret_byte]
+                .char_indices()
+                .rev()
+                .nth(self.caret - caret - 1)
+                .map_or(0, |(at, _)| at);
+        }
+        let (start, skip) = if caret > self.caret {
+            (self.caret_byte, caret - self.caret)
+        } else {
+            (0, caret)
+        };
+        self.text[start..]
             .char_indices()
-            .nth(caret)
-            .map_or(self.text.len(), |(at, _)| at)
+            .nth(skip)
+            .map_or(self.text.len(), |(at, _)| start + at)
     }
 
-    /// Keep the state an edit is about to leave behind.
-    ///
-    /// An edit made after an undo is the end of that undone line: the states
-    /// waiting to be redone describe a draft that no longer exists, so they go
-    /// with the edit that replaces them.
-    fn remember(&mut self) {
-        if self.undo.len() == UNDO_LIMIT {
-            self.undo.remove(0);
+    fn move_to(&mut self, at: usize) {
+        self.caret_byte = self.byte_at(at);
+        self.caret = at;
+    }
+
+    fn remember(&mut self, bytes: Range<usize>, piece: &str) {
+        let change = Change {
+            bytes: bytes.start..bytes.start + piece.len(),
+            words: self.text[bytes].to_owned(),
+        };
+        // Open-line and transpose leave redo alive. It must first back out
+        // those edits to reach the text its byte ranges refer to.
+        if let Some(waiting) = self.redo.back_mut() {
+            waiting.changes.push(change.clone());
         }
-        self.undo.push((self.text.clone(), self.caret));
-        self.redo.clear();
+        self.undo.push_back(Edit {
+            changes: vec![change],
+            caret: self.caret,
+            caret_byte: self.caret_byte,
+            len_chars: self.len_chars,
+        });
     }
 
     /// Put text at the caret, replacing the selection when one is live.
     pub fn insert(&mut self, piece: &str) {
-        self.remember();
-        let from = self.selection_start();
-        let to = self.selection_end();
-        let (a, b) = (self.byte_at(from), self.byte_at(to));
-        self.text.replace_range(a..b, piece);
-        self.caret = from + piece.chars().count();
+        self.replace(self.selection_start(), self.selection_end(), piece);
+    }
+
+    fn replace(&mut self, from: usize, to: usize, piece: &str) {
+        let bytes = self.byte_at(from)..self.byte_at(to);
+        self.replace_range(from..to, bytes, piece);
+    }
+
+    fn replace_range(&mut self, chars: Range<usize>, bytes: Range<usize>, piece: &str) {
+        if self.undo.len() == UNDO_LIMIT {
+            self.undo.pop_front();
+        }
+        self.redo.clear();
+        self.remember(bytes.clone(), piece);
+        let inserted = piece.chars().count();
+        self.caret_byte = bytes.start + piece.len();
+        self.text.replace_range(bytes, piece);
+        self.len_chars = self.len_chars - chars.len() + inserted;
+        self.caret = chars.start + inserted;
         self.mark = None;
     }
 
@@ -115,7 +228,7 @@ impl Buffer {
         if self.caret == 0 {
             return;
         }
-        self.cut(self.caret - 1, self.caret);
+        self.replace(self.caret - 1, self.caret, "");
     }
 
     /// Take out the character under the caret (`C-d`, `x`).
@@ -124,7 +237,7 @@ impl Buffer {
             return;
         }
         if self.caret < self.len_chars() {
-            self.cut(self.caret, self.caret + 1);
+            self.replace(self.caret, self.caret + 1, "");
         }
     }
 
@@ -133,26 +246,55 @@ impl Buffer {
     fn drop_selection(&mut self) -> bool {
         match self.selection() {
             Some((from, to)) => {
-                self.cut(from, to);
+                self.replace(from, to, "");
                 true
             }
             None => false,
         }
     }
 
+    /// Copy straight into the host's string, reusing its allocation.
+    pub(crate) fn copy_selection(&self, killed: &mut String) -> bool {
+        let Some((from, to)) = self.selection() else {
+            return false;
+        };
+        killed.clear();
+        killed.push_str(&self.text[self.byte_at(from)..self.byte_at(to)]);
+        true
+    }
+
+    pub(crate) fn paste(&mut self, words: &str) {
+        let Some((from, to)) = self.selection() else {
+            self.insert(words);
+            return;
+        };
+        let bytes = self.byte_at(from)..self.byte_at(to);
+        // Pasting a copy over itself finishes the selection, not an edit.
+        if &self.text[bytes.clone()] == words {
+            self.caret = to;
+            self.caret_byte = bytes.end;
+            self.clear_mark();
+        } else {
+            self.replace_range(from..to, bytes, words);
+        }
+    }
+
     /// Remove `from..to` and leave the caret at `from`.
     pub fn cut(&mut self, from: usize, to: usize) -> String {
+        let mut taken = String::new();
+        self.cut_into(from, to, &mut taken);
+        taken
+    }
+
+    pub(crate) fn cut_into(&mut self, from: usize, to: usize, taken: &mut String) {
         let (from, to) = (from.min(self.len_chars()), to.min(self.len_chars()));
         if from >= to {
-            return String::new();
+            return;
         }
-        self.remember();
-        let (a, b) = (self.byte_at(from), self.byte_at(to));
-        let taken: String = self.text[a..b].to_string();
-        self.text.replace_range(a..b, "");
-        self.caret = from;
-        self.mark = None;
-        taken
+        let bytes = self.byte_at(from)..self.byte_at(to);
+        taken.clear();
+        taken.push_str(&self.text[bytes.clone()]);
+        self.replace_range(from..to, bytes, "");
     }
 
     /// Where the mark is, even when the selection is empty. A style that
@@ -207,70 +349,70 @@ impl Buffer {
 
     /// Take the last edit back, and keep it for a [`Buffer::redo`].
     pub fn undo(&mut self) {
-        if let Some((text, caret)) = self.undo.pop() {
-            let left = (std::mem::replace(&mut self.text, text), self.caret);
-            self.redo.push(left);
-            self.caret = caret.min(self.len_chars());
-            self.mark = None;
+        if let Some(edit) = self.undo.pop_back() {
+            let inverse = self.replay(edit);
+            self.redo.push_back(inverse);
         }
     }
 
     /// Put back the edit an undo took away, as many times as it was undone.
-    ///
-    /// Redo has no memory of its own: an edit after an undo clears the waiting
-    /// states, so a redo after a fresh edit does nothing.
     pub fn redo(&mut self) {
-        if let Some((text, caret)) = self.redo.pop() {
-            let left = (std::mem::replace(&mut self.text, text), self.caret);
-            self.undo.push(left);
-            self.caret = caret.min(self.len_chars());
-            self.mark = None;
+        if let Some(edit) = self.redo.pop_back() {
+            let inverse = self.replay(edit);
+            self.undo.push_back(inverse);
         }
     }
 
+    /// The opposite trip returns to where the caret is now, even if it
+    /// moved since the edit. Neither trip brings a selection back.
+    fn replay(&mut self, mut edit: Edit) -> Edit {
+        edit.changes.reverse();
+        for change in &mut edit.changes {
+            let words = self.text[change.bytes.clone()].to_owned();
+            change.apply(&mut self.text);
+            change.bytes.end = change.bytes.start + change.words.len();
+            change.words = words;
+        }
+        std::mem::swap(&mut self.caret, &mut edit.caret);
+        std::mem::swap(&mut self.caret_byte, &mut edit.caret_byte);
+        std::mem::swap(&mut self.len_chars, &mut edit.len_chars);
+        self.mark = None;
+        edit
+    }
+
     pub fn left(&mut self) {
-        self.caret = self.caret.saturating_sub(1);
+        self.move_to(self.caret.saturating_sub(1));
     }
 
     pub fn right(&mut self) {
-        self.caret = (self.caret + 1).min(self.len_chars());
+        self.move_to((self.caret + 1).min(self.len_chars()));
     }
 
     /// The line the caret is on, as `from..to` with `to` past its break.
     pub fn line_range(&self, at: usize) -> (usize, usize) {
-        let chars = self.chars();
-        let at = at.min(chars.len());
-        let from = chars[..at]
-            .iter()
-            .rposition(|&c| c == '\n')
-            .map_or(0, |i| i + 1);
-        let to = chars[at..]
-            .iter()
-            .position(|&c| c == '\n')
-            .map_or(chars.len(), |i| at + i + 1);
-        (from, to)
+        let at = at.min(self.len_chars());
+        let end = self.line_end_at(at);
+        (self.line_start_at(at), (end + 1).min(self.len_chars()))
     }
 
     fn line_start_at(&self, at: usize) -> usize {
-        self.line_range(at).0
+        let prefix = &self.text[..self.byte_at(at)];
+        let start = prefix.rfind('\n').map_or(0, |i| i + 1);
+        at - prefix[start..].chars().count()
     }
 
     fn line_end_at(&self, at: usize) -> usize {
-        let (_, to) = self.line_range(at);
-        // The break belongs to the line, but a caret cannot stand past it.
-        if to > 0 && self.chars().get(to - 1) == Some(&'\n') {
-            to - 1
-        } else {
-            to
-        }
+        let tail = &self.text[self.byte_at(at)..];
+        tail.find('\n')
+            .map_or(self.len_chars(), |i| at + tail[..i].chars().count())
     }
 
     pub fn line_start(&mut self) {
-        self.caret = self.line_start_at(self.caret);
+        self.move_to(self.line_start_at(self.caret));
     }
 
     pub fn line_end(&mut self) {
-        self.caret = self.line_end_at(self.caret);
+        self.move_to(self.line_end_at(self.caret));
     }
 
     /// Up one line, keeping the column where it can. This is a buffer's line,
@@ -284,43 +426,43 @@ impl Buffer {
         let column = self.caret - start;
         let previous = self.line_start_at(start - 1);
         let end = start - 1;
-        self.caret = (previous + column).min(end);
+        self.move_to((previous + column).min(end));
     }
 
     pub fn down(&mut self) {
         let start = self.line_start_at(self.caret);
-        let (_, end) = self.line_range(self.caret);
-        if end >= self.len_chars() {
+        let end = self.line_end_at(self.caret);
+        if end == self.len_chars() {
             return;
         }
         let column = self.caret - start;
-        let next = end;
+        let next = end + 1;
         let next_end = self.line_end_at(next);
-        self.caret = (next + column).min(next_end);
+        self.move_to((next + column).min(next_end));
     }
 
     pub fn word_left(&mut self) {
-        let chars = self.chars();
+        let mut chars = self.text[..self.caret_byte].chars().rev().peekable();
         let mut at = self.caret;
-        while at > 0 && chars[at - 1].is_whitespace() {
+        while chars.next_if(|c| c.is_whitespace()).is_some() {
             at -= 1;
         }
-        while at > 0 && !chars[at - 1].is_whitespace() {
+        while chars.next_if(|c| !c.is_whitespace()).is_some() {
             at -= 1;
         }
-        self.caret = at;
+        self.move_to(at);
     }
 
     pub fn word_right(&mut self) {
-        let chars = self.chars();
+        let mut chars = self.text[self.caret_byte..].chars().peekable();
         let mut at = self.caret;
-        while at < chars.len() && !chars[at].is_whitespace() {
+        while chars.next_if(|c| !c.is_whitespace()).is_some() {
             at += 1;
         }
-        while at < chars.len() && chars[at].is_whitespace() {
+        while chars.next_if(|c| c.is_whitespace()).is_some() {
             at += 1;
         }
-        self.caret = at;
+        self.move_to(at);
     }
 
     /// Everything from the caret to the end of its line (`C-k`).
@@ -373,29 +515,16 @@ impl Buffer {
     /// Swap the character before the caret with the one under it and step past
     /// both (`C-t`), the way emacs does in the middle of a line.
     pub fn transpose(&mut self) {
-        let chars = self.chars();
-        if chars.len() < 2 || self.caret == 0 {
+        if self.len_chars < 2 || self.caret == 0 {
             return;
         }
-        let at = if self.caret >= chars.len() {
-            chars.len() - 1
-        } else {
-            self.caret
-        };
-        let mut swapped = String::with_capacity(self.text.len());
-        for (i, c) in chars.iter().enumerate() {
-            if i + 1 == at {
-                swapped.push(chars[at]);
-            } else if i == at {
-                swapped.push(chars[at - 1]);
-            } else {
-                swapped.push(*c);
-            }
-        }
-        let caret = (at + 1).min(swapped.chars().count());
-        self.undo.push((self.text.clone(), self.caret));
-        self.text = swapped;
-        self.caret = caret;
+        let end = (self.caret + 1).min(self.len_chars);
+        let bytes = self.byte_at(end - 2)..self.byte_at(end);
+        let swapped: String = self.text[bytes.clone()].chars().rev().collect();
+        self.remember(bytes.clone(), &swapped);
+        self.caret = end;
+        self.caret_byte = bytes.end;
+        self.text.replace_range(bytes, &swapped);
         self.mark = None;
     }
 
@@ -403,9 +532,9 @@ impl Buffer {
     /// is what `C-o` is for: room above, without moving the words around.
     pub fn open_line(&mut self) {
         self.mark = None;
-        self.undo.push((self.text.clone(), self.caret));
-        let at = self.byte_at(self.caret);
-        self.text.insert(at, '\n');
+        self.remember(self.caret_byte..self.caret_byte, "\n");
+        self.text.insert(self.caret_byte, '\n');
+        self.len_chars += 1;
     }
 
     /// The words under the caret and up to the end of them (`M-w`).
@@ -436,9 +565,10 @@ impl Buffer {
 
     pub fn first(&mut self) {
         self.caret = 0;
+        self.caret_byte = 0;
     }
 
     pub fn last(&mut self) {
-        self.caret = self.len_chars();
+        self.move_to(self.len_chars());
     }
 }

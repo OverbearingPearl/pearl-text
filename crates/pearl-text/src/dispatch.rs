@@ -16,6 +16,7 @@ pub fn plain_handle(key: Key, buffer: &mut Buffer, map: &KeyMap, killed: &mut St
     if let Some(command) = map.on(key) {
         return match command {
             Command::Submit | Command::Leave | Command::Cancel => Outcome::Host(command),
+            Command::CopySelection => copy_selection(buffer, killed),
             other => execute(other, buffer, killed).unwrap_or(Outcome::Ignored),
         };
     }
@@ -26,6 +27,22 @@ pub fn plain_handle(key: Key, buffer: &mut Buffer, map: &KeyMap, killed: &mut St
         }
         _ => Outcome::Ignored,
     }
+}
+
+pub(crate) fn copy_selection(buffer: &Buffer, killed: &mut String) -> Outcome {
+    if buffer.copy_selection(killed) {
+        Outcome::Handled
+    } else {
+        Outcome::Ignored
+    }
+}
+
+fn keep_kill(killed: &mut String, words: String) -> Outcome {
+    if words.is_empty() {
+        return Outcome::Ignored;
+    }
+    *killed = words;
+    Outcome::Handled
 }
 
 /// Run one command against a buffer, for the commands that are the same in
@@ -88,22 +105,10 @@ pub fn execute(command: Command, buffer: &mut Buffer, killed: &mut String) -> Op
             buffer.last();
             Outcome::Handled
         }
-        Command::KillToLineEnd => {
-            *killed = buffer.kill_to_end();
-            Outcome::Handled
-        }
-        Command::KillToLineStart => {
-            *killed = buffer.kill_to_start();
-            Outcome::Handled
-        }
-        Command::KillWordForward => {
-            *killed = buffer.kill_word(true);
-            Outcome::Handled
-        }
-        Command::KillWordBackward => {
-            *killed = buffer.kill_word(false);
-            Outcome::Handled
-        }
+        Command::KillToLineEnd => keep_kill(killed, buffer.kill_to_end()),
+        Command::KillToLineStart => keep_kill(killed, buffer.kill_to_start()),
+        Command::KillWordForward => keep_kill(killed, buffer.kill_word(true)),
+        Command::KillWordBackward => keep_kill(killed, buffer.kill_word(false)),
         Command::Transpose => {
             buffer.transpose();
             Outcome::Handled
@@ -114,36 +119,26 @@ pub fn execute(command: Command, buffer: &mut Buffer, killed: &mut String) -> Op
         }
         Command::KillSelection => match buffer.selection() {
             Some((from, to)) => {
-                *killed = buffer.cut(from, to);
+                buffer.cut_into(from, to, killed);
                 Outcome::Handled
             }
             None => Outcome::Ignored,
         },
-        Command::CopySelection => match buffer.selection() {
-            Some((from, to)) => {
-                let words = buffer.text().chars().skip(from).take(to - from);
-                *killed = words.collect();
+        Command::CopySelection => {
+            let outcome = copy_selection(buffer, killed);
+            if outcome == Outcome::Handled {
                 buffer.clear_mark();
-                Outcome::Handled
             }
-            None => Outcome::Ignored,
-        },
+            outcome
+        }
         // The ring's history belongs to a style: this crate has one string
         // and no notion of what came before it.
         Command::YankPop => Outcome::Ignored,
-        Command::Yank => {
+        Command::Yank | Command::PasteBefore => {
             if killed.is_empty() {
                 Outcome::Ignored
             } else {
-                buffer.insert(killed);
-                Outcome::Handled
-            }
-        }
-        Command::PasteBefore => {
-            if killed.is_empty() {
-                Outcome::Ignored
-            } else {
-                buffer.insert(killed);
+                buffer.paste(killed);
                 Outcome::Handled
             }
         }

@@ -78,13 +78,7 @@ impl Plain {
             }
             // A copy leaves the mark standing: the words are still selected
             // after `C-c`, and a following paste can replace them.
-            Some(Command::CopySelection) => match buffer.selection() {
-                Some((from, to)) => {
-                    *killed = buffer.text().chars().skip(from).take(to - from).collect();
-                    Outcome::Handled
-                }
-                None => Outcome::Ignored,
-            },
+            Some(Command::CopySelection) => crate::dispatch::copy_selection(buffer, killed),
             Some(command @ (Command::Submit | Command::Leave | Command::Cancel)) => {
                 Outcome::Host(command)
             }

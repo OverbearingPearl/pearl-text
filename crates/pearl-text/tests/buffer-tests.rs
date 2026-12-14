@@ -8,6 +8,31 @@ use pearl_text::{Buffer, Code, Command, Encoding, Key, KeyMap, Outcome};
 use rstest::rstest;
 
 #[rstest]
+fn given_a_final_break_when_moving_down_then_the_empty_line_is_reachable() {
+    let mut buffer = Buffer::new("猫🦀\n");
+    buffer.set_caret(1);
+    buffer.toggle_mark();
+    buffer.down();
+    assert_eq!(buffer.selection(), Some((1, 3)));
+}
+
+#[rstest]
+fn given_a_trailing_empty_line_when_moving_to_its_end_then_the_caret_stays() {
+    let mut buffer = Buffer::new("猫\n");
+    buffer.line_end();
+    assert_eq!(buffer.caret(), 2);
+}
+
+#[rstest]
+fn given_unicode_spaces_when_moving_by_word_then_the_mark_stays_put() {
+    let mut buffer = Buffer::new("猫　 🦀");
+    buffer.first();
+    buffer.toggle_mark();
+    buffer.word_right();
+    assert_eq!(buffer.selection(), Some((0, 3)));
+}
+
+#[rstest]
 fn given_a_buffer_when_a_character_is_typed_then_it_lands_at_the_caret() {
     let mut buffer = Buffer::new("hello world");
     buffer.set_caret(5);
@@ -35,6 +60,60 @@ fn given_chinese_words_when_the_caret_moves_then_it_counts_characters_not_bytes(
         "a backspace ate half a character"
     );
     assert_eq!(buffer.caret(), 2);
+}
+
+#[rstest]
+fn given_a_reversed_unicode_selection_when_replaced_then_the_caret_counts_scalars() {
+    let mut buffer = Buffer::new("é中🙂尾");
+    buffer.set_caret(1);
+    buffer.set_mark(3);
+    buffer.insert("e\u{301}🦀");
+    assert_eq!(buffer.text(), "ée\u{301}🦀尾");
+    assert_eq!((buffer.caret(), buffer.len_chars()), (4, 5));
+    assert_eq!(buffer.mark(), None);
+}
+
+#[rstest]
+fn given_a_combining_mark_before_an_emoji_when_backspacing_then_only_the_mark_goes() {
+    let mut buffer = Buffer::new("中e\u{301}🙂尾");
+    buffer.left();
+    buffer.left();
+    buffer.backspace();
+    assert_eq!(buffer.text(), "中e🙂尾");
+    assert_eq!((buffer.caret(), buffer.len_chars()), (2, 4));
+}
+
+#[rstest]
+fn given_a_redone_line_opening_when_deleting_then_the_break_goes_before_the_emoji() {
+    let mut buffer = Buffer::new("中🙂");
+    buffer.set_caret(1);
+    buffer.open_line();
+    buffer.undo();
+    buffer.redo();
+    buffer.delete();
+    assert_eq!(buffer.text(), "中🙂");
+    assert_eq!((buffer.caret(), buffer.len_chars()), (1, 2));
+}
+
+#[rstest]
+fn given_an_undone_unicode_cut_when_typing_then_text_lands_at_the_old_boundary() {
+    let mut buffer = Buffer::new("é中🙂尾");
+    buffer.set_caret(3);
+    buffer.cut(0, usize::MAX);
+    buffer.undo();
+    buffer.insert("!");
+    assert_eq!(buffer.text(), "é中🙂!尾");
+    assert_eq!((buffer.caret(), buffer.len_chars()), (4, 5));
+}
+
+#[rstest]
+fn given_transposed_characters_of_different_widths_when_typing_then_text_follows_both() {
+    let mut buffer = Buffer::new("中a🙂尾");
+    buffer.set_caret(2);
+    buffer.transpose();
+    buffer.insert("!");
+    assert_eq!(buffer.text(), "中🙂a!尾");
+    assert_eq!((buffer.caret(), buffer.len_chars()), (4, 5));
 }
 
 #[rstest]
@@ -73,6 +152,90 @@ fn given_an_edit_when_it_is_undone_then_the_words_and_the_caret_come_back() {
         3,
         "undo left the caret where the edit had put it"
     );
+}
+
+#[rstest]
+fn given_a_reversed_replacement_when_undone_then_the_old_caret_returns_without_a_mark() {
+    let mut buffer = Buffer::new("é中🙂尾");
+    buffer.set_caret(1);
+    buffer.set_mark(3);
+    buffer.insert("e\u{301}🦀");
+    buffer.last();
+    buffer.toggle_mark();
+    buffer.undo();
+    assert_eq!(buffer.text(), "é中🙂尾");
+    assert_eq!(
+        (buffer.caret(), buffer.len_chars(), buffer.mark()),
+        (1, 4, None)
+    );
+}
+
+#[rstest]
+fn given_motion_before_undo_when_redone_then_the_caret_returns_to_where_it_left() {
+    let mut buffer = Buffer::new("中尾");
+    buffer.left();
+    buffer.insert("🙂");
+    buffer.first();
+    buffer.undo();
+    buffer.last();
+    buffer.toggle_mark();
+    buffer.redo();
+    assert_eq!(buffer.text(), "中🙂尾");
+    assert_eq!(
+        (buffer.caret(), buffer.len_chars(), buffer.mark()),
+        (0, 3, None)
+    );
+}
+
+#[rstest]
+fn given_an_open_line_and_swap_after_undo_when_redone_then_the_waiting_draft_returns() {
+    let mut buffer = Buffer::new("中a🙂");
+    buffer.insert("尾");
+    buffer.undo();
+    buffer.transpose();
+    buffer.first();
+    buffer.open_line();
+    buffer.redo();
+    assert_eq!(buffer.text(), "中a🙂尾");
+    assert_eq!((buffer.caret(), buffer.len_chars()), (4, 4));
+}
+
+#[rstest]
+fn given_a_redo_over_a_line_opening_when_undone_then_the_open_line_returns() {
+    let mut buffer = Buffer::new("中🙂");
+    buffer.backspace();
+    buffer.undo();
+    buffer.left();
+    buffer.open_line();
+    buffer.redo();
+    buffer.undo();
+    assert_eq!(buffer.text(), "中\n🙂");
+    assert_eq!((buffer.caret(), buffer.len_chars()), (1, 3));
+}
+
+#[rstest]
+fn given_two_ways_to_replace_a_word_when_compared_then_the_same_history_is_equal() {
+    let mut whole = Buffer::new("cat");
+    let mut suffix = whole.clone();
+    whole.set_mark(0);
+    whole.insert("car");
+    suffix.set_mark(2);
+    suffix.insert("r");
+    assert_eq!(whole, suffix);
+}
+
+#[rstest]
+fn given_a_hundred_and_one_insertions_when_undo_runs_out_then_the_first_remains() {
+    let mut buffer = Buffer::default();
+    for _ in 0..101 {
+        buffer.insert("🙂");
+    }
+    for _ in 0..100 {
+        buffer.undo();
+    }
+    buffer.undo();
+    assert_eq!(buffer.text(), "🙂");
+    assert_eq!(buffer.caret(), 1);
 }
 
 #[rstest]
