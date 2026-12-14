@@ -156,6 +156,55 @@ fn given_the_shared_help_when_it_is_read_then_it_names_the_keys_every_style_answ
 }
 
 #[rstest]
+fn given_the_plain_help_when_it_is_read_then_it_names_the_chords_a_field_answers() {
+    let shared = pearl_text::help();
+    let rows = pearl_text::plain_help();
+    let keys: Vec<&str> = rows.iter().map(|(keys, _)| *keys).collect();
+
+    for (key, _) in shared {
+        assert!(keys.contains(&key), "the plain help dropped {key:?}");
+    }
+    for wanted in [
+        "C-z|C-y",
+        "C-a",
+        "C-SPC",
+        "C-c|C-x|C-v",
+        "C-k|C-w",
+        "C-f",
+        "C-r",
+        "Tab",
+        "\\v",
+    ] {
+        assert!(
+            keys.contains(&wanted),
+            "the plain help has no {wanted:?}: {keys:?}"
+        );
+    }
+    assert!(
+        rows.iter().all(|(_, said)| !said.is_empty()),
+        "a row has no sentence"
+    );
+    let find = rows
+        .iter()
+        .find(|(keys, _)| *keys == "C-f")
+        .expect("no find row")
+        .1;
+    assert!(
+        find.contains("C-f") && find.contains("C-g") && find.contains("\u{23ce}"),
+        "the find row hid its in-question keys: {find}"
+    );
+    let replace = rows
+        .iter()
+        .find(|(keys, _)| *keys == "C-r")
+        .expect("no replace row")
+        .1;
+    assert!(
+        replace.contains("y/n/!/q"),
+        "the replace row hid its answers: {replace}"
+    );
+}
+
+#[rstest]
 fn given_the_shared_help_when_the_line_break_row_is_read_then_it_names_only_enter_chords() {
     let rows = pearl_text::help();
     let (keys, _) = rows

@@ -7,7 +7,9 @@
 //! [`KeyMap`] is the table that decides the second from the first. That split
 //! is what lets `pearl-emacs` and `pearl-vim` be libraries a host drives with
 //! its own event loop, and what lets the host rewrite a binding without
-//! forking an editor.
+//! forking an editor. [`Plain`] adds the state a field needs to answer undo,
+//! a clipboard and a find or replace question while still typing without a
+//! mode.
 //!
 //! Positions are counted in characters, never bytes. A title in Chinese is
 //! one character per cell, and a caret counted in bytes lands in the middle
@@ -22,11 +24,13 @@ mod dispatch;
 mod input;
 mod keymap;
 mod pattern;
+mod plain;
 mod search;
 
 pub use buffer::Buffer;
 pub use dispatch::{execute, plain_handle};
 pub use input::{Code, Command, Key, Outcome};
-pub use keymap::{Encoding, KeyMap, Unreachable, help, plain};
+pub use keymap::{Encoding, KeyMap, Unreachable, help, plain, plain_help};
 pub use pattern::{Pattern, PatternError};
-pub use search::{Query, find, find_all};
+pub use plain::Plain;
+pub use search::{Needle, Query, find, find_all};

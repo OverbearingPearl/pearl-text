@@ -113,8 +113,10 @@ impl KeyMap {
     }
 }
 
-/// The table a buffer with no editor behind it answers: the keys every
-/// terminal sends, and nothing that would need a mode.
+/// The table a field with no modal editor behind it answers: the keys every
+/// terminal sends, plus the chords a person expects of a plain text field.
+/// A find or a replace opens a question, not a mode the buffer knows about;
+/// [`Plain`](crate::Plain) owns that state.
 pub fn plain() -> KeyMap {
     let mut map = KeyMap::new();
     for (key, command) in [
@@ -127,6 +129,20 @@ pub fn plain() -> KeyMap {
         (Key::new(Code::Home), Command::LineStart),
         (Key::new(Code::End), Command::LineEnd),
         (Key::escape(), Command::Cancel),
+        (Key::ch('z').ctrl(), Command::Undo),
+        (Key::ch('y').ctrl(), Command::Redo),
+        (Key::ch('a').ctrl(), Command::SelectAll),
+        (Key::ch('c').ctrl(), Command::CopySelection),
+        (Key::ch('x').ctrl(), Command::KillSelection),
+        (Key::ch('v').ctrl(), Command::Yank),
+        (Key::ch(' ').ctrl(), Command::Mark),
+        (Key::ch('k').ctrl(), Command::KillToLineEnd),
+        (Key::ch('w').ctrl(), Command::KillWordBackward),
+        (Key::ch('f').ctrl(), Command::Find),
+        // Some terminals fold C-h into Backspace; C-r is the other door to
+        // the same question. Neither steals a key the field already used.
+        (Key::ch('h').ctrl(), Command::Replace),
+        (Key::ch('r').ctrl(), Command::Replace),
     ] {
         map = map.bind(key, command);
     }
@@ -145,4 +161,37 @@ pub fn help() -> Vec<(&'static str, &'static str)> {
         ("S-\u{23ce}|M-\u{23ce}", "break the line"),
         ("Tab|\u{241b}", "leave the words, and put them down"),
     ]
+}
+
+/// Every key a plain field answers, shared rows first and its own chords
+/// after. A host that offers F1 draws this; [`help`] stays the smaller table
+/// of keys every style shares. The question's keys are described on the rows
+/// that open it rather than listed twice, the way a vim `/` row names what
+/// Enter and Esc do inside the question.
+pub fn plain_help() -> Vec<(&'static str, &'static str)> {
+    let mut rows = help();
+    rows.extend([
+        ("C-z|C-y", "undo the last edit, and put it back"),
+        ("C-a", "select every word in the draft"),
+        ("C-SPC", "mark or lift the start of a selection"),
+        ("C-c|C-x|C-v", "copy, cut and paste the marked words"),
+        ("C-k|C-w", "kill to the end of the line, or the word behind"),
+        (
+            "C-f",
+            "find; each letter narrows it, C-f steps on, \u{23ce} confirms, \u{241b} or C-g puts the caret back",
+        ),
+        (
+            "C-r",
+            "replace; C-h too where it is not folded into Backspace; \u{23ce} walks matches with y/n/!/q",
+        ),
+        (
+            "Tab",
+            "in a question, trade the find and replacement halves",
+        ),
+        (
+            "\\v",
+            "start a question with \\v to use the shared lite pattern",
+        ),
+    ]);
+    rows
 }

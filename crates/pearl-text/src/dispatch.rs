@@ -159,6 +159,13 @@ pub fn execute(command: Command, buffer: &mut Buffer, killed: &mut String) -> Op
             buffer.redo();
             Outcome::Handled
         }
+        Command::SelectAll => {
+            buffer.set_caret(buffer.len_chars());
+            buffer.set_mark(0);
+            Outcome::Handled
+        }
+        // A find or a replace is a style's state, not a buffer verb. An
+        // editor with a query answers it before it gets here.
         _ => return None,
     };
     Some(outcome)

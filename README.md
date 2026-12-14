@@ -22,7 +22,8 @@ make test     # the stories in crates/*/tests/
 | Document | What it holds |
 |----------|---------------|
 | [docs/buffer.md](docs/buffer.md) | Buffer, caret, `Key`, `Command`, `KeyMap`, non-exhaustive enums |
-| [docs/search.md](docs/search.md) | Literal search and the bounded lite pattern dialect |
+| [docs/plain.md](docs/plain.md) | The `Plain` field: clipboard, undo, find and replace without a mode |
+| [docs/search.md](docs/search.md) | Literal search, the shared `Needle`, and the bounded lite pattern dialect |
 | [docs/versions.md](docs/versions.md) | What a `0.1.x` release promises |
 
 ## In the family

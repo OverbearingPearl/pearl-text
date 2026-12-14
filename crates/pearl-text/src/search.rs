@@ -2,6 +2,54 @@
 //! query is the shared shape a host reads no matter which editor is holding
 //! the keys; the functions here match a needle literally, without a pattern.
 
+use crate::Pattern;
+
+/// What a typed query means: its literal words, or the shared lite dialect
+/// when the hand wrote `\v` first. An invalid pattern matches nothing; it
+/// never falls back to reading the meta characters literally, which would
+/// move a caret to a place nobody asked for.
+///
+/// One shape, so a style does not have to grow its own matching dialect.
+/// The prefix stays in the query text for the host to draw; only this type
+/// strips it before matching.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Needle {
+    Literal(Vec<char>),
+    Pattern(Pattern),
+    Invalid,
+}
+
+impl Needle {
+    /// Read a query, opting into the lite dialect when it starts with `\v`.
+    pub fn of(text: &str) -> Self {
+        match text.strip_prefix("\\v") {
+            Some(source) => match Pattern::compile(source) {
+                Ok(pattern) => Self::Pattern(pattern),
+                Err(_) => Self::Invalid,
+            },
+            None => Self::Literal(text.chars().collect()),
+        }
+    }
+
+    /// Where the next match lives, as a character range.
+    pub fn find(&self, chars: &[char], from: usize, backward: bool) -> Option<(usize, usize)> {
+        match self {
+            Self::Literal(needle) => find(chars, needle, from, backward),
+            Self::Pattern(pattern) => pattern.find(chars, from, backward),
+            Self::Invalid => None,
+        }
+    }
+
+    /// Every non-overlapping match, left to right, for substitution.
+    pub fn find_all(&self, chars: &[char]) -> Vec<(usize, usize)> {
+        match self {
+            Self::Literal(needle) => find_all(chars, needle),
+            Self::Pattern(pattern) => pattern.find_all(chars),
+            Self::Invalid => Vec::new(),
+        }
+    }
+}
+
 /// One query being typed, shared by the styles so a host reads one shape no
 /// matter which editor is holding the keys. The prompt is what the style
 /// calls itself (`/` in vim, `I-search: ` in emacs), including whatever
@@ -74,6 +122,14 @@ impl Query {
     /// Take the last character back from the search, or nothing when empty.
     pub fn pop(&mut self) {
         self.text.pop();
+    }
+
+    /// Turn a find query into a substitution, with an empty second half.
+    /// Calling this on a query that already has one leaves it alone.
+    pub fn enable_replacement(&mut self) {
+        if self.replacement.is_none() {
+            self.replacement = Some(String::new());
+        }
     }
 
     /// Add one character to the replacement half, when there is one.

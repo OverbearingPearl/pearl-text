@@ -9,7 +9,9 @@ person does not have to escape a dot to find a dot.
 Vim and Emacs disagree about regular expressions. Carrying both dialects would
 mean two engines and two sets of bugs in the family's zero-dependency base.
 `pearl-text` owns one small dialect instead, and the frontends enter it
-explicitly with a leading `\v` (ADR 97).
+explicitly with a leading `\v` (ADR 97). `Needle` is the one shape that reads
+the prefix: a style asks it for `find` or `find_all` instead of growing a
+second matcher of its own.
 
 The syntax is `. ^ $ * + ? {m,n} [] () |` plus punctuation escapes. `\(`,
 `\)`, `\|` and `\{` are accepted as aliases for hands trained elsewhere. Magic

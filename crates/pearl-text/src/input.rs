@@ -159,6 +159,13 @@ pub enum Command {
     Undo,
     /// Put forward an edit an undo took back (`C-r`, `M-_`).
     Redo,
+    /// Open a find prompt. The prompt is a style's state, not a buffer edit:
+    /// only an editor with a query of its own answers this (`Plain`).
+    Find,
+    /// Open a find-and-replace prompt, with the two halves kept apart.
+    Replace,
+    /// Mark the whole draft, from the first character to the last.
+    SelectAll,
     /// Swap the character before the caret with the one at it (`C-t`).
     Transpose,
     /// Break the line at the caret and leave it there (`C-o`).
