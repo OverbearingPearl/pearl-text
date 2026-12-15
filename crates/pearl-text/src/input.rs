@@ -190,6 +190,11 @@ pub enum Command {
     Submit,
     Leave,
     Cancel,
+    /// Put the caret's drawn row somewhere on the screen (`C-l` in emacs).
+    /// Only a host knows the rows, so an editor names the verb and does not
+    /// carry it out: the same key can cycle the view from the middle to the
+    /// top and bottom on one press after another.
+    Recenter,
 }
 
 /// What an editor did with a key.

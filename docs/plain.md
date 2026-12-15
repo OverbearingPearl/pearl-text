@@ -23,8 +23,10 @@ prompt and hands every key to `handle`. A host with an F1 page draws
 | arrows, Home, End, Backspace, Del | the field's own keys |
 
 Printable characters write at the caret. `Enter`, `Esc` and any other key the
-host bound as `Submit`, `Leave` or `Cancel` come back as `Outcome::Host` so the
-host keeps its own meaning for them.
+host bound as `Submit`, `Leave`, `Cancel` or `Recenter` come back as
+`Outcome::Host` so the host keeps its own meaning for them. `Recenter` is the
+one host verb whose key belongs to an editor's table: emacs's `C-l` names it,
+but only a host that owns a screen can put the caret's row on it.
 
 ## Questions
 
