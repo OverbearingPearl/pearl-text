@@ -5,9 +5,9 @@
 use std::collections::VecDeque;
 use std::ops::Range;
 
-/// How many edits a buffer remembers. A draft is a paragraph, not a file: a
-/// hand that has taken back one line is not about to walk back thirty.
-const UNDO_LIMIT: usize = 100;
+/// How many edits a buffer remembers. Grouped commands count as one, so a
+/// paragraph's worth of typing and several rewrites fit well inside this.
+const UNDO_LIMIT: usize = 1000;
 
 /// Replace a byte range with the words that used to be there.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,6 +45,13 @@ pub struct Buffer {
     mark: Option<usize>,
     undo: History,
     redo: History,
+    /// Changes every time the words change, so an editor can tell whether a
+    /// key wrote without cloning the whole draft to compare it.
+    revision: u64,
+    /// How many `begin_group` calls are open, and whether the open group has
+    /// written its first change yet.
+    group_depth: usize,
+    group_joined: bool,
 }
 
 impl PartialEq for Buffer {
@@ -92,6 +99,9 @@ impl Buffer {
             mark: None,
             undo: History::new(),
             redo: History::new(),
+            revision: 0,
+            group_depth: 0,
+            group_joined: false,
         }
     }
 
@@ -126,6 +136,34 @@ impl Buffer {
 
     pub fn len_chars(&self) -> usize {
         self.len_chars
+    }
+
+    /// A counter that changes whenever the words change. Two readings that
+    /// differ mean an edit happened between them, even when the new words
+    /// have the same length as the old ones.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Begin an undo group. Every edit until the matching [`Buffer::end_group`]
+    /// becomes one step of the undo history, with the caret of the first
+    /// change. Groups nest; the outermost close commits the step.
+    pub fn begin_group(&mut self) {
+        if self.group_depth == 0 {
+            self.group_joined = false;
+        }
+        self.group_depth += 1;
+    }
+
+    /// Close an undo group begun by [`Buffer::begin_group`]. Extra closes are
+    /// harmless, so a command that undoes its own group can still finish.
+    pub fn end_group(&mut self) {
+        if self.group_depth > 0 {
+            self.group_depth -= 1;
+        }
+        if self.group_depth == 0 {
+            self.group_joined = false;
+        }
     }
 
     fn chars(&self) -> Vec<char> {
@@ -174,6 +212,7 @@ impl Buffer {
     }
 
     fn remember(&mut self, bytes: Range<usize>, piece: &str) {
+        self.revision = self.revision.wrapping_add(1);
         let change = Change {
             bytes: bytes.start..bytes.start + piece.len(),
             words: self.text[bytes].to_owned(),
@@ -183,12 +222,24 @@ impl Buffer {
         if let Some(waiting) = self.redo.back_mut() {
             waiting.changes.push(change.clone());
         }
+        if self.group_depth > 0 && self.group_joined {
+            if let Some(edit) = self.undo.back_mut() {
+                edit.changes.push(change);
+                return;
+            }
+        }
+        if self.undo.len() == UNDO_LIMIT {
+            self.undo.pop_front();
+        }
         self.undo.push_back(Edit {
             changes: vec![change],
             caret: self.caret,
             caret_byte: self.caret_byte,
             len_chars: self.len_chars,
         });
+        if self.group_depth > 0 {
+            self.group_joined = true;
+        }
     }
 
     /// Put text at the caret, replacing the selection when one is live.
@@ -202,9 +253,6 @@ impl Buffer {
     }
 
     fn replace_range(&mut self, chars: Range<usize>, bytes: Range<usize>, piece: &str) {
-        if self.undo.len() == UNDO_LIMIT {
-            self.undo.pop_front();
-        }
         self.redo.clear();
         self.remember(bytes.clone(), piece);
         let inserted = piece.chars().count();
@@ -349,6 +397,8 @@ impl Buffer {
 
     /// Take the last edit back, and keep it for a [`Buffer::redo`].
     pub fn undo(&mut self) {
+        self.group_depth = 0;
+        self.group_joined = false;
         if let Some(edit) = self.undo.pop_back() {
             let inverse = self.replay(edit);
             self.redo.push_back(inverse);
@@ -357,6 +407,8 @@ impl Buffer {
 
     /// Put back the edit an undo took away, as many times as it was undone.
     pub fn redo(&mut self) {
+        self.group_depth = 0;
+        self.group_joined = false;
         if let Some(edit) = self.redo.pop_back() {
             let inverse = self.replay(edit);
             self.undo.push_back(inverse);
@@ -366,6 +418,7 @@ impl Buffer {
     /// The opposite trip returns to where the caret is now, even if it
     /// moved since the edit. Neither trip brings a selection back.
     fn replay(&mut self, mut edit: Edit) -> Edit {
+        self.revision = self.revision.wrapping_add(1);
         edit.changes.reverse();
         for change in &mut edit.changes {
             let words = self.text[change.bytes.clone()].to_owned();

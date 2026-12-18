@@ -225,17 +225,79 @@ fn given_two_ways_to_replace_a_word_when_compared_then_the_same_history_is_equal
 }
 
 #[rstest]
-fn given_a_hundred_and_one_insertions_when_undo_runs_out_then_the_first_remains() {
+fn given_a_thousand_and_one_insertions_when_undo_runs_out_then_the_first_remains() {
     let mut buffer = Buffer::default();
-    for _ in 0..101 {
+    for _ in 0..1001 {
         buffer.insert("🙂");
     }
-    for _ in 0..100 {
+    for _ in 0..1000 {
         buffer.undo();
     }
     buffer.undo();
     assert_eq!(buffer.text(), "🙂");
     assert_eq!(buffer.caret(), 1);
+}
+
+#[rstest]
+fn given_edits_in_one_group_when_undo_arrives_then_the_whole_group_returns() {
+    let mut buffer = Buffer::new("start");
+    buffer.set_caret(5);
+    buffer.begin_group();
+    buffer.insert(" one");
+    buffer.insert(" two");
+    buffer.insert(" three");
+    buffer.end_group();
+    assert_eq!(buffer.text(), "start one two three");
+    buffer.undo();
+    assert_eq!(buffer.text(), "start");
+    assert_eq!(
+        buffer.caret(),
+        5,
+        "the caret returns to where the group began"
+    );
+}
+
+#[rstest]
+fn given_two_separate_groups_when_undo_arrives_then_only_the_newer_returns() {
+    let mut buffer = Buffer::new("base");
+    buffer.set_caret(4);
+    buffer.begin_group();
+    buffer.insert(" one");
+    buffer.end_group();
+    buffer.begin_group();
+    buffer.cut(4, 8);
+    buffer.end_group();
+    buffer.undo();
+    assert_eq!(buffer.text(), "base one");
+    buffer.undo();
+    assert_eq!(buffer.text(), "base");
+}
+
+#[rstest]
+fn given_a_group_when_it_is_undone_then_its_caret_matches_one_step() {
+    let mut buffer = Buffer::new("ab");
+    buffer.set_caret(1);
+    buffer.begin_group();
+    buffer.insert("X");
+    buffer.insert("Y");
+    buffer.end_group();
+    assert_eq!(buffer.text(), "aXYb");
+    buffer.undo();
+    assert_eq!(buffer.text(), "ab");
+    assert_eq!(buffer.caret(), 1);
+}
+
+#[rstest]
+fn given_a_revision_when_the_words_change_then_it_moves() {
+    let mut buffer = Buffer::new("one");
+    let first = buffer.revision();
+    buffer.set_caret(0);
+    assert_eq!(buffer.revision(), first, "moving the caret is not an edit");
+    buffer.insert("x");
+    assert_ne!(buffer.revision(), first);
+    let second = buffer.revision();
+    buffer.undo();
+    assert_ne!(buffer.revision(), second, "undo is a change too");
 }
 
 #[rstest]
