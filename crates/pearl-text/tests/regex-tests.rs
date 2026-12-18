@@ -163,8 +163,8 @@ fn given_nested_quantifiers_when_a_pattern_is_compiled_then_an_error_is_returned
 
 #[rstest]
 fn given_an_atom_only_a_full_engine_knows_when_a_pattern_is_compiled_then_it_is_refused() {
-    assert_eq!(Pattern::compile(r"\d"), Err(PatternError::Unsupported));
     assert_eq!(Pattern::compile(r"\1"), Err(PatternError::Unsupported));
+    assert_eq!(Pattern::compile(r"\p{L}"), Err(PatternError::Unsupported));
     assert_eq!(
         Pattern::compile("[[:alpha:]]"),
         Err(PatternError::Unsupported)
@@ -190,4 +190,54 @@ fn given_an_empty_pattern_when_it_is_compiled_then_nothing_is_found() {
 
     assert_eq!(pattern.find(&['a', 'b'], 0, false), None);
     assert!(pattern.find_all(&['a', 'b']).is_empty());
+}
+
+#[rstest]
+fn given_a_word_class_when_it_searches_then_letters_digits_and_underscore_match() {
+    let pattern = Pattern::compile(r"(\w+)").expect("a word class is part of the dialect");
+    let chars: Vec<char> = "中文 ab_1 --".chars().collect();
+    assert_eq!(pattern.find_all(&chars), vec![(0, 2), (3, 7)]);
+}
+
+#[rstest]
+fn given_a_digit_class_when_it_searches_then_only_digits_match() {
+    let pattern = Pattern::compile(r"\d+").expect("a digit class is part of the dialect");
+    let chars: Vec<char> = "a12b345".chars().collect();
+    assert_eq!(pattern.find_all(&chars), vec![(1, 3), (4, 7)]);
+}
+
+#[rstest]
+fn given_a_space_class_when_it_searches_then_whitespace_matches() {
+    let pattern = Pattern::compile(r"\s+").expect("a space class is part of the dialect");
+    let chars: Vec<char> = "a \t b\nc".chars().collect();
+    assert_eq!(pattern.find_all(&chars), vec![(1, 4), (5, 6)]);
+}
+
+#[rstest]
+fn given_a_negated_shorthand_when_it_searches_then_the_other_characters_match() {
+    let pattern = Pattern::compile(r"\D+").expect("a negated shorthand is part of the dialect");
+    let chars: Vec<char> = "a12b".chars().collect();
+    assert_eq!(pattern.find_all(&chars), vec![(0, 1), (3, 4)]);
+}
+
+#[rstest]
+fn given_a_word_boundary_when_it_searches_then_only_the_edges_of_words_match() {
+    let pattern = Pattern::compile(r"\bcat\b").expect("a boundary is part of the dialect");
+    let chars: Vec<char> = "cat scatter cat.\n".chars().collect();
+    assert_eq!(pattern.find_all(&chars), vec![(0, 3), (12, 15)]);
+}
+
+#[rstest]
+fn given_a_non_boundary_when_it_searches_then_only_the_middle_of_a_word_matches() {
+    let pattern = Pattern::compile(r"\Bcat").expect("a non-boundary is part of the dialect");
+    let chars: Vec<char> = "cat scatter".chars().collect();
+    assert_eq!(pattern.find_all(&chars), vec![(5, 8)]);
+}
+
+#[rstest]
+fn given_a_shorthand_inside_a_class_when_it_searches_then_it_is_part_of_the_class() {
+    let pattern =
+        Pattern::compile(r"[\w-]+").expect("a shorthand in a class is part of the dialect");
+    let chars: Vec<char> = "a-b c_d".chars().collect();
+    assert_eq!(pattern.find_all(&chars), vec![(0, 3), (4, 7)]);
 }

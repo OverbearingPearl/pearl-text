@@ -5,8 +5,10 @@
 //! the family: a dot is any character on a line, `+` always repeats, `(` always
 //! groups, and `|` always alternates. The traditional spellings `\(`, `\)`,
 //! `\|` and `\{` are accepted as aliases so a hand trained elsewhere is not
-//! fighting the keyboard, but there are no magic levels, backreferences,
-//! lookaround or POSIX classes. A pattern the dialect does not understand is
+//! fighting the keyboard, and `\w`, `\d`, `\s`, `\b` (with their negations
+//! `\W`, `\D`, `\S`, `\B`) cover the common character classes and word
+//! boundaries. There are no magic levels, backreferences, lookaround or
+//! POSIX classes. A pattern the dialect does not understand is
 //! refused at compile time rather than quietly matching something else.
 //!
 //! Matches are character ranges, never byte ranges, and keep the contract of
@@ -53,6 +55,28 @@ impl fmt::Display for PatternError {
 
 impl std::error::Error for PatternError {}
 
+/// A shorthand character class, the small set every editor's regex shares.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shorthand {
+    Word,
+    Digit,
+    Space,
+}
+
+impl Shorthand {
+    fn matches(self, c: char) -> bool {
+        match self {
+            Self::Word => is_word(c),
+            Self::Digit => c.is_ascii_digit(),
+            Self::Space => c.is_whitespace(),
+        }
+    }
+}
+
+fn is_word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
 const MAX_PATTERN: usize = 256;
 const MAX_NODES: usize = 512;
 const MAX_COUNT: usize = 32;
@@ -69,6 +93,14 @@ enum Expr {
     Class {
         negated: bool,
         ranges: Vec<(char, char)>,
+        shorthands: Vec<(Shorthand, bool)>,
+    },
+    Shorthand {
+        kind: Shorthand,
+        negated: bool,
+    },
+    Boundary {
+        negated: bool,
     },
     Seq(Vec<Expr>),
     Alt(Vec<Expr>),
@@ -337,6 +369,24 @@ impl Parser {
         let Some(c) = self.bump() else {
             return Err(PatternError::Unsupported);
         };
+        let atom = match c {
+            'w' => Some((Shorthand::Word, false)),
+            'W' => Some((Shorthand::Word, true)),
+            'd' => Some((Shorthand::Digit, false)),
+            'D' => Some((Shorthand::Digit, true)),
+            's' => Some((Shorthand::Space, false)),
+            'S' => Some((Shorthand::Space, true)),
+            _ => None,
+        };
+        if let Some((kind, negated)) = atom {
+            return self.node(Expr::Shorthand { kind, negated });
+        }
+        if c == 'b' {
+            return self.node(Expr::Boundary { negated: false });
+        }
+        if c == 'B' {
+            return self.node(Expr::Boundary { negated: true });
+        }
         let literal = match c {
             'n' => '\n',
             't' => '\t',
@@ -353,23 +403,36 @@ impl Parser {
             self.bump();
         }
         let mut ranges = Vec::new();
+        let mut shorthands = Vec::new();
         let mut first = true;
         while let Some(c) = self.peek() {
             if c == ']' && !first {
                 self.bump();
-                if ranges.is_empty() {
+                if ranges.is_empty() && shorthands.is_empty() {
                     return Err(PatternError::EmptyClass);
                 }
-                return self.node(Expr::Class { negated, ranges });
+                return self.node(Expr::Class {
+                    negated,
+                    ranges,
+                    shorthands,
+                });
             }
             first = false;
-            let low = self.class_char()?;
+            let low = match self.class_atom()? {
+                ClassAtom::Shorthand(kind, negated) => {
+                    shorthands.push((kind, negated));
+                    continue;
+                }
+                ClassAtom::Char(c) => c,
+            };
             if self.peek() == Some('-') {
                 self.bump();
                 if matches!(self.peek(), Some(']') | None) {
                     ranges.push((low, '-'));
                 } else {
-                    let high = self.class_char()?;
+                    let ClassAtom::Char(high) = self.class_atom()? else {
+                        return Err(PatternError::Unsupported);
+                    };
                     if high < low {
                         return Err(PatternError::Unsupported);
                     }
@@ -382,23 +445,34 @@ impl Parser {
         Err(PatternError::Unclosed)
     }
 
-    fn class_char(&mut self) -> Result<char, PatternError> {
+    fn class_atom(&mut self) -> Result<ClassAtom, PatternError> {
         let c = self.bump().ok_or(PatternError::Unclosed)?;
         if c == '\\' {
             let escaped = self.bump().ok_or(PatternError::Unsupported)?;
             return match escaped {
-                'n' => Ok('\n'),
-                't' => Ok('\t'),
-                'r' => Ok('\r'),
-                ']' | '-' | '^' | '[' | '\\' => Ok(escaped),
+                'n' => Ok(ClassAtom::Char('\n')),
+                't' => Ok(ClassAtom::Char('\t')),
+                'r' => Ok(ClassAtom::Char('\r')),
+                ']' | '-' | '^' | '[' | '\\' => Ok(ClassAtom::Char(escaped)),
+                'w' => Ok(ClassAtom::Shorthand(Shorthand::Word, false)),
+                'W' => Ok(ClassAtom::Shorthand(Shorthand::Word, true)),
+                'd' => Ok(ClassAtom::Shorthand(Shorthand::Digit, false)),
+                'D' => Ok(ClassAtom::Shorthand(Shorthand::Digit, true)),
+                's' => Ok(ClassAtom::Shorthand(Shorthand::Space, false)),
+                'S' => Ok(ClassAtom::Shorthand(Shorthand::Space, true)),
                 _ => Err(PatternError::Unsupported),
             };
         }
         if c == '[' && self.peek() == Some(':') {
             return Err(PatternError::Unsupported);
         }
-        Ok(c)
+        Ok(ClassAtom::Char(c))
     }
+}
+
+enum ClassAtom {
+    Char(char),
+    Shorthand(Shorthand, bool),
 }
 
 fn quantified(expr: &Expr) -> bool {
@@ -447,14 +521,41 @@ fn ends(expr: &Expr, chars: &[char], pos: usize, steps: &mut usize) -> Vec<usize
                 Vec::new()
             }
         }
-        Expr::Class { negated, ranges } => {
+        Expr::Class {
+            negated,
+            ranges,
+            shorthands,
+        } => {
             if let Some(c) = chars.get(pos) {
-                let inside = ranges.iter().any(|(low, high)| *low <= *c && *c <= *high);
+                let inside = ranges.iter().any(|(low, high)| *low <= *c && *c <= *high)
+                    || shorthands
+                        .iter()
+                        .any(|(kind, negated)| kind.matches(*c) != *negated);
                 if inside != *negated {
                     vec![pos + 1]
                 } else {
                     Vec::new()
                 }
+            } else {
+                Vec::new()
+            }
+        }
+        Expr::Shorthand { kind, negated } => {
+            if let Some(c) = chars.get(pos) {
+                if kind.matches(*c) != *negated {
+                    vec![pos + 1]
+                } else {
+                    Vec::new()
+                }
+            } else {
+                Vec::new()
+            }
+        }
+        Expr::Boundary { negated } => {
+            let before = pos > 0 && is_word(chars[pos - 1]);
+            let after = pos < chars.len() && is_word(chars[pos]);
+            if (before != after) != *negated {
+                vec![pos]
             } else {
                 Vec::new()
             }

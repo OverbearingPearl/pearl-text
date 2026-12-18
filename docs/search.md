@@ -13,7 +13,8 @@ explicitly with a leading `\v` (ADR 97). `Needle` is the one shape that reads
 the prefix: a style asks it for `find` or `find_all` instead of growing a
 second matcher of its own.
 
-The syntax is `. ^ $ * + ? {m,n} [] () |` plus punctuation escapes. `\(`,
+The syntax is `. ^ $ * + ? {m,n} [] () |` plus punctuation escapes and the
+shorthand classes `\w \W \d \D \s \S` and boundaries `\b \B`. `\(`,
 `\)`, `\|` and `\{` are accepted as aliases for hands trained elsewhere. Magic
 levels, backreferences, lookaround, POSIX classes and case switches are refused.
 An invalid pattern is an explicit `PatternError`, never a silent fall back to a
