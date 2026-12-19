@@ -109,6 +109,40 @@ enum Expr {
         min: usize,
         max: Option<usize>,
     },
+    Group {
+        expr: Box<Expr>,
+        index: usize,
+    },
+}
+
+/// One match of a lite pattern, with its whole range and capture groups.
+/// Group zero is always the whole match; groups are `None` when an optional
+/// branch did not take part.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PatternMatch {
+    pub from: usize,
+    pub to: usize,
+    pub groups: Vec<Option<(usize, usize)>>,
+}
+
+impl PatternMatch {
+    pub fn range(&self) -> (usize, usize) {
+        (self.from, self.to)
+    }
+
+    pub fn group(&self, index: usize) -> Option<(usize, usize)> {
+        self.groups.get(index).copied().flatten()
+    }
+}
+
+/// Which editor's replacement spelling to expand. Vim writes the whole match
+/// as `&`; Emacs writes `\&`. Both accept `\0`..`\9` for the whole match and
+/// the capture groups, and both understand the case controls `\U`, `\L`,
+/// `\E`, `\u` and `\l`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplacementStyle {
+    Vim,
+    Emacs,
 }
 
 /// A compiled lite pattern.
@@ -119,6 +153,8 @@ enum Expr {
 pub struct Pattern {
     expr: Expr,
     empty: bool,
+    groups: usize,
+    case_insensitive: bool,
 }
 
 impl Pattern {
@@ -126,13 +162,26 @@ impl Pattern {
     /// but finds nothing: a query the hand has not filled in must not move
     /// the caret on every key.
     pub fn compile(src: &str) -> Result<Self, PatternError> {
-        let source = normalise(src);
+        Self::compile_with(src, false)
+    }
+
+    /// Compile with case folded, unless the source carries its own `\c` or
+    /// `\C` switch, which wins over this default.
+    pub fn compile_with(src: &str, case_insensitive: bool) -> Result<Self, PatternError> {
+        let (stripped, flag, explicit) = strip_flags(src);
+        let source = normalise(&stripped);
         if source.len() > MAX_PATTERN {
             return Err(PatternError::TooComplex);
         }
         let empty = source.is_empty();
-        let expr = Parser::new(&source)?.parse()?;
-        Ok(Self { expr, empty })
+        let mut parser = Parser::new(&source)?;
+        let expr = parser.parse()?;
+        Ok(Self {
+            expr,
+            empty,
+            groups: parser.groups,
+            case_insensitive: if explicit { flag } else { case_insensitive },
+        })
     }
 
     /// Where the next match lives, as a character range. A forward search
@@ -140,6 +189,12 @@ impl Pattern {
     /// `from`, as the literal [`find`](crate::find) does. The first match in
     /// that order wins, and its end is the greediest one the dialect offers.
     pub fn find(&self, chars: &[char], from: usize, backward: bool) -> Option<(usize, usize)> {
+        self.find_match(chars, from, backward)
+            .map(|found| found.range())
+    }
+
+    /// The next match with its capture groups.
+    pub fn find_match(&self, chars: &[char], from: usize, backward: bool) -> Option<PatternMatch> {
         if self.empty || chars.is_empty() {
             return None;
         }
@@ -150,8 +205,8 @@ impl Pattern {
             Box::new((from..chars.len()).chain(0..from))
         };
         for start in starts {
-            if let Some(end) = self.match_at(chars, start) {
-                return Some((start, end));
+            if let Some(found) = self.match_at(chars, start) {
+                return Some(found);
             }
         }
         None
@@ -161,6 +216,14 @@ impl Pattern {
     /// zero-width match still advances the start by one, so `a*` cannot hang
     /// on a draft full of letters it does not match.
     pub fn find_all(&self, chars: &[char]) -> Vec<(usize, usize)> {
+        self.find_all_matches(chars)
+            .into_iter()
+            .map(|found| found.range())
+            .collect()
+    }
+
+    /// Every non-overlapping match with its capture groups.
+    pub fn find_all_matches(&self, chars: &[char]) -> Vec<PatternMatch> {
         if self.empty || chars.is_empty() {
             return Vec::new();
         }
@@ -168,8 +231,9 @@ impl Pattern {
         let mut at = 0;
         while at <= chars.len() {
             match self.match_at(chars, at) {
-                Some(end) => {
-                    found.push((at, end));
+                Some(found_match) => {
+                    let end = found_match.to;
+                    found.push(found_match);
                     at = if end > at { end } else { at + 1 };
                 }
                 None => at += 1,
@@ -178,10 +242,163 @@ impl Pattern {
         found
     }
 
-    fn match_at(&self, chars: &[char], at: usize) -> Option<usize> {
+    fn match_at(&self, chars: &[char], at: usize) -> Option<PatternMatch> {
         let mut steps = STEP_LIMIT;
-        ends(&self.expr, chars, at, &mut steps).into_iter().next()
+        let state = State {
+            pos: at,
+            caps: vec![None; self.groups + 1],
+        };
+        let mut end = matches(&self.expr, chars, state, &mut steps, self.case_insensitive)
+            .into_iter()
+            .next()?;
+        if end.caps.is_empty() {
+            end.caps = vec![None; self.groups + 1];
+        }
+        end.caps[0] = Some((at, end.pos));
+        Some(PatternMatch {
+            from: at,
+            to: end.pos,
+            groups: end.caps,
+        })
     }
+}
+
+/// Pull a leading `\c` or `\C` switch out of a pattern, outside classes and
+/// escaped backslashes. The last switch wins; `\c` folds case and `\C` makes
+/// it sensitive again.
+fn strip_flags(src: &str) -> (String, bool, bool) {
+    let chars: Vec<char> = src.chars().collect();
+    let mut out = String::with_capacity(src.len());
+    let mut insensitive = false;
+    let mut explicit = false;
+    let mut in_class = false;
+    let mut at = 0;
+    while at < chars.len() {
+        let c = chars[at];
+        if c == '[' && !in_class {
+            in_class = true;
+            out.push(c);
+            at += 1;
+            continue;
+        }
+        if c == ']' && in_class {
+            in_class = false;
+            out.push(c);
+            at += 1;
+            continue;
+        }
+        if c == '\\' && at + 1 < chars.len() {
+            let next = chars[at + 1];
+            if !in_class && matches!(next, 'c' | 'C') {
+                insensitive = next == 'c';
+                explicit = true;
+                at += 2;
+                continue;
+            }
+            out.push(c);
+            out.push(next);
+            at += 2;
+            continue;
+        }
+        out.push(c);
+        at += 1;
+    }
+    (out, insensitive, explicit)
+}
+
+fn fold(c: char) -> char {
+    c.to_lowercase().next().unwrap_or(c)
+}
+
+fn chars_equal(left: char, right: char, case_insensitive: bool) -> bool {
+    left == right || (case_insensitive && fold(left) == fold(right))
+}
+
+/// Write one piece of replacement text under the current case controls.
+fn append_cased(out: &mut String, text: &str, mode: &mut CaseMode, next: &mut Option<bool>) {
+    for ch in text.chars() {
+        let upper = match next.take() {
+            Some(flag) => Some(flag),
+            None => match mode {
+                CaseMode::None => None,
+                CaseMode::Upper => Some(true),
+                CaseMode::Lower => Some(false),
+            },
+        };
+        match upper {
+            Some(true) => out.extend(ch.to_uppercase()),
+            Some(false) => out.extend(ch.to_lowercase()),
+            None => out.push(ch),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum CaseMode {
+    None,
+    Upper,
+    Lower,
+}
+
+/// Expand a replacement template against a match. Group zero is the whole
+/// match; `\1`..`\9` name the capture groups, and missing groups expand to
+/// nothing. The spelling follows the editor's replacement syntax.
+pub fn expand_replacement(
+    template: &str,
+    chars: &[char],
+    matched: &PatternMatch,
+    style: ReplacementStyle,
+) -> String {
+    let template: Vec<char> = template.chars().collect();
+    let mut out = String::new();
+    let mut mode = CaseMode::None;
+    let mut next: Option<bool> = None;
+    let mut at = 0;
+    let push_group =
+        |out: &mut String, index: usize, mode: &mut CaseMode, next: &mut Option<bool>| {
+            let Some((from, to)) = matched.group(index) else {
+                return;
+            };
+            if from >= to || to > chars.len() {
+                return;
+            }
+            let words: String = chars[from..to].iter().collect();
+            append_cased(out, &words, mode, next);
+        };
+    while at < template.len() {
+        let c = template[at];
+        if style == ReplacementStyle::Vim && c == '&' {
+            push_group(&mut out, 0, &mut mode, &mut next);
+            at += 1;
+            continue;
+        }
+        if c == '\\' && at + 1 < template.len() {
+            let next_char = template[at + 1];
+            match next_char {
+                '0' | '&' => push_group(&mut out, 0, &mut mode, &mut next),
+                '1'..='9' => push_group(
+                    &mut out,
+                    (next_char as u8 - b'0') as usize,
+                    &mut mode,
+                    &mut next,
+                ),
+                '\\' => append_cased(&mut out, "\\", &mut mode, &mut next),
+                'U' => mode = CaseMode::Upper,
+                'L' => mode = CaseMode::Lower,
+                'E' => mode = CaseMode::None,
+                'u' => next = Some(true),
+                'l' => next = Some(false),
+                'n' | 'r' => append_cased(&mut out, "\n", &mut mode, &mut next),
+                't' => append_cased(&mut out, "\t", &mut mode, &mut next),
+                other => append_cased(&mut out, &other.to_string(), &mut mode, &mut next),
+            }
+            at += 2;
+            continue;
+        }
+        append_cased(&mut out, &c.to_string(), &mut mode, &mut next);
+        at += 1;
+    }
+    out
 }
 
 /// Turn traditional group and alternation spellings into the one dialect.
@@ -209,6 +426,7 @@ struct Parser {
     chars: Vec<char>,
     at: usize,
     nodes: usize,
+    groups: usize,
 }
 
 impl Parser {
@@ -217,10 +435,11 @@ impl Parser {
             chars: source.chars().collect(),
             at: 0,
             nodes: 0,
+            groups: 0,
         })
     }
 
-    fn parse(mut self) -> Result<Expr, PatternError> {
+    fn parse(&mut self) -> Result<Expr, PatternError> {
         let expr = self.alt()?;
         if self.at != self.chars.len() {
             return Err(PatternError::Unmatched);
@@ -349,11 +568,16 @@ impl Parser {
         };
         match c {
             '(' => {
+                self.groups += 1;
+                let index = self.groups;
                 let inner = self.alt()?;
                 if self.bump() != Some(')') {
                     return Err(PatternError::Unclosed);
                 }
-                Ok(inner)
+                self.node(Expr::Group {
+                    expr: Box::new(inner),
+                    index,
+                })
             }
             '[' => self.class(),
             '.' => self.node(Expr::Any),
@@ -478,45 +702,82 @@ enum ClassAtom {
 fn quantified(expr: &Expr) -> bool {
     match expr {
         Expr::Repeat { .. } => true,
+        Expr::Group { expr, .. } => quantified(expr),
         Expr::Seq(parts) | Expr::Alt(parts) => parts.iter().any(quantified),
         _ => false,
     }
 }
 
-/// Every end position this expression can reach from `pos`, in the order a
+/// One position reached by a match, with the capture ranges gathered so far.
+#[derive(Clone)]
+struct State {
+    pos: usize,
+    caps: Vec<Option<(usize, usize)>>,
+}
+
+fn class_inside(
+    c: char,
+    range: &[(char, char)],
+    shorthands: &[(Shorthand, bool)],
+    case_insensitive: bool,
+) -> bool {
+    let in_range = range.iter().any(|(low, high)| {
+        (*low <= c && c <= *high)
+            || (case_insensitive && {
+                let folded = fold(c);
+                fold(*low) <= folded && folded <= fold(*high)
+            })
+    });
+    in_range
+        || shorthands
+            .iter()
+            .any(|(kind, negated)| kind.matches(c) != *negated)
+}
+
+/// Every state this expression can reach from the one given, in the order a
 /// greedy hand would try them. The shared step budget keeps a small dialect
 /// from growing into a pathological backtracker.
-fn ends(expr: &Expr, chars: &[char], pos: usize, steps: &mut usize) -> Vec<usize> {
+fn matches(
+    expr: &Expr,
+    chars: &[char],
+    state: State,
+    steps: &mut usize,
+    case_insensitive: bool,
+) -> Vec<State> {
     if *steps == 0 {
         return Vec::new();
     }
     *steps -= 1;
-    let mut out = match expr {
-        Expr::Empty => vec![pos],
-        Expr::Lit(c) => {
-            if chars.get(pos) == Some(c) {
-                vec![pos + 1]
-            } else {
-                Vec::new()
+    let State { pos, caps } = state;
+    let keep = |pos: usize, caps: &Vec<Option<(usize, usize)>>| State {
+        pos,
+        caps: caps.clone(),
+    };
+    let out = match expr {
+        Expr::Empty => vec![keep(pos, &caps)],
+        Expr::Lit(c) => match chars.get(pos) {
+            Some(found) if chars_equal(*found, *c, case_insensitive) => {
+                vec![keep(pos + 1, &caps)]
             }
-        }
+            _ => Vec::new(),
+        },
         Expr::Any => {
             if pos < chars.len() && chars[pos] != '\n' {
-                vec![pos + 1]
+                vec![keep(pos + 1, &caps)]
             } else {
                 Vec::new()
             }
         }
         Expr::Start => {
             if pos == 0 || chars.get(pos.wrapping_sub(1)) == Some(&'\n') {
-                vec![pos]
+                vec![keep(pos, &caps)]
             } else {
                 Vec::new()
             }
         }
         Expr::End => {
             if pos == chars.len() || chars.get(pos) == Some(&'\n') {
-                vec![pos]
+                vec![keep(pos, &caps)]
             } else {
                 Vec::new()
             }
@@ -525,37 +786,21 @@ fn ends(expr: &Expr, chars: &[char], pos: usize, steps: &mut usize) -> Vec<usize
             negated,
             ranges,
             shorthands,
-        } => {
-            if let Some(c) = chars.get(pos) {
-                let inside = ranges.iter().any(|(low, high)| *low <= *c && *c <= *high)
-                    || shorthands
-                        .iter()
-                        .any(|(kind, negated)| kind.matches(*c) != *negated);
-                if inside != *negated {
-                    vec![pos + 1]
-                } else {
-                    Vec::new()
-                }
-            } else {
-                Vec::new()
+        } => match chars.get(pos) {
+            Some(c) if class_inside(*c, ranges, shorthands, case_insensitive) != *negated => {
+                vec![keep(pos + 1, &caps)]
             }
-        }
-        Expr::Shorthand { kind, negated } => {
-            if let Some(c) = chars.get(pos) {
-                if kind.matches(*c) != *negated {
-                    vec![pos + 1]
-                } else {
-                    Vec::new()
-                }
-            } else {
-                Vec::new()
-            }
-        }
+            _ => Vec::new(),
+        },
+        Expr::Shorthand { kind, negated } => match chars.get(pos) {
+            Some(c) if kind.matches(*c) != *negated => vec![keep(pos + 1, &caps)],
+            _ => Vec::new(),
+        },
         Expr::Boundary { negated } => {
             let before = pos > 0 && is_word(chars[pos - 1]);
             let after = pos < chars.len() && is_word(chars[pos]);
             if (before != after) != *negated {
-                vec![pos]
+                vec![keep(pos, &caps)]
             } else {
                 Vec::new()
             }
@@ -563,7 +808,13 @@ fn ends(expr: &Expr, chars: &[char], pos: usize, steps: &mut usize) -> Vec<usize
         Expr::Alt(branches) => {
             let mut all = Vec::new();
             for branch in branches {
-                all.extend(ends(branch, chars, pos, steps));
+                all.extend(matches(
+                    branch,
+                    chars,
+                    keep(pos, &caps),
+                    steps,
+                    case_insensitive,
+                ));
                 if all.len() > RESULT_LIMIT {
                     break;
                 }
@@ -571,11 +822,11 @@ fn ends(expr: &Expr, chars: &[char], pos: usize, steps: &mut usize) -> Vec<usize
             all
         }
         Expr::Seq(parts) => {
-            let mut current = vec![pos];
+            let mut current = vec![keep(pos, &caps)];
             for part in parts {
                 let mut next = Vec::new();
-                for at in current {
-                    next.extend(ends(part, chars, at, steps));
+                for state in current {
+                    next.extend(matches(part, chars, state, steps, case_insensitive));
                     if next.len() > RESULT_LIMIT {
                         break;
                     }
@@ -594,16 +845,24 @@ fn ends(expr: &Expr, chars: &[char], pos: usize, steps: &mut usize) -> Vec<usize
                 return all;
             }
             for count in (*min..=cap).rev() {
-                let mut current = vec![pos];
+                let mut current = vec![keep(pos, &caps)];
                 for _ in 0..count {
                     let mut next = Vec::new();
-                    for at in current {
-                        next.extend(ends(expr, chars, at, steps));
+                    for state in current {
+                        next.extend(matches(expr, chars, state, steps, case_insensitive));
                         if next.len() > RESULT_LIMIT {
                             break;
                         }
                     }
-                    next.dedup();
+                    let mut seen = Vec::new();
+                    next.retain(|state| {
+                        if seen.contains(&state.pos) {
+                            false
+                        } else {
+                            seen.push(state.pos);
+                            true
+                        }
+                    });
                     current = next;
                     if current.is_empty() {
                         break;
@@ -619,7 +878,16 @@ fn ends(expr: &Expr, chars: &[char], pos: usize, steps: &mut usize) -> Vec<usize
             }
             all
         }
+        Expr::Group { expr, index } => {
+            let start = pos;
+            let mut found = matches(expr, chars, keep(pos, &caps), steps, case_insensitive);
+            for state in &mut found {
+                if *index < state.caps.len() {
+                    state.caps[*index] = Some((start, state.pos));
+                }
+            }
+            found
+        }
     };
-    out.truncate(RESULT_LIMIT);
-    out
+    out.into_iter().take(RESULT_LIMIT).collect()
 }

@@ -2,7 +2,7 @@
 //! query is the shared shape a host reads no matter which editor is holding
 //! the keys; the functions here match a needle literally, without a pattern.
 
-use crate::Pattern;
+use crate::{Pattern, PatternMatch};
 
 /// What a typed query means: its literal words, or the shared lite dialect
 /// when the hand wrote `\v` first. An invalid pattern matches nothing; it
@@ -15,39 +15,141 @@ use crate::Pattern;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Needle {
     Literal(Vec<char>),
+    /// A literal needle compared with case folded, one folded char per char.
+    LiteralFold(Vec<char>),
     Pattern(Pattern),
     Invalid,
+}
+
+fn fold(c: char) -> char {
+    c.to_lowercase().next().unwrap_or(c)
+}
+
+fn folds_to(chars: &[char], at: usize, needle: &[char]) -> bool {
+    if at + needle.len() > chars.len() {
+        return false;
+    }
+    (0..needle.len()).all(|offset| fold(chars[at + offset]) == needle[offset])
 }
 
 impl Needle {
     /// Read a query, opting into the lite dialect when it starts with `\v`.
     pub fn of(text: &str) -> Self {
+        Self::of_with(text, false)
+    }
+
+    /// Read a query with case folded, unless a pattern carries its own `\c`
+    /// or `\C` switch.
+    pub fn of_with(text: &str, case_insensitive: bool) -> Self {
         match text.strip_prefix("\\v") {
-            Some(source) => match Pattern::compile(source) {
+            Some(source) => match Pattern::compile_with(source, case_insensitive) {
                 Ok(pattern) => Self::Pattern(pattern),
                 Err(_) => Self::Invalid,
             },
+            None if case_insensitive => Self::LiteralFold(text.chars().map(fold).collect()),
             None => Self::Literal(text.chars().collect()),
         }
     }
 
     /// Where the next match lives, as a character range.
     pub fn find(&self, chars: &[char], from: usize, backward: bool) -> Option<(usize, usize)> {
+        self.find_match(chars, from, backward)
+            .map(|found| found.range())
+    }
+
+    /// The next match with its capture groups.
+    pub fn find_match(&self, chars: &[char], from: usize, backward: bool) -> Option<PatternMatch> {
         match self {
-            Self::Literal(needle) => find(chars, needle, from, backward),
-            Self::Pattern(pattern) => pattern.find(chars, from, backward),
+            Self::Literal(needle) => {
+                let found = crate::find(chars, needle, from, backward)?;
+                Some(PatternMatch {
+                    from: found.0,
+                    to: found.1,
+                    groups: vec![Some(found)],
+                })
+            }
+            Self::LiteralFold(needle) => {
+                let found = find_fold(chars, needle, from, backward)?;
+                Some(PatternMatch {
+                    from: found.0,
+                    to: found.1,
+                    groups: vec![Some(found)],
+                })
+            }
+            Self::Pattern(pattern) => pattern.find_match(chars, from, backward),
             Self::Invalid => None,
+        }
+    }
+
+    /// Every non-overlapping match, left to right, with capture groups.
+    pub fn find_matches(&self, chars: &[char]) -> Vec<PatternMatch> {
+        match self {
+            Self::Literal(needle) => crate::find_all(chars, needle)
+                .into_iter()
+                .map(|found| PatternMatch {
+                    from: found.0,
+                    to: found.1,
+                    groups: vec![Some(found)],
+                })
+                .collect(),
+            Self::LiteralFold(needle) => find_all_fold(chars, needle)
+                .into_iter()
+                .map(|found| PatternMatch {
+                    from: found.0,
+                    to: found.1,
+                    groups: vec![Some(found)],
+                })
+                .collect(),
+            Self::Pattern(pattern) => pattern.find_all_matches(chars),
+            Self::Invalid => Vec::new(),
         }
     }
 
     /// Every non-overlapping match, left to right, for substitution.
     pub fn find_all(&self, chars: &[char]) -> Vec<(usize, usize)> {
-        match self {
-            Self::Literal(needle) => find_all(chars, needle),
-            Self::Pattern(pattern) => pattern.find_all(chars),
-            Self::Invalid => Vec::new(),
+        self.find_matches(chars)
+            .into_iter()
+            .map(|found| found.range())
+            .collect()
+    }
+}
+
+fn find_fold(
+    chars: &[char],
+    needle: &[char],
+    from: usize,
+    backward: bool,
+) -> Option<(usize, usize)> {
+    if needle.is_empty() || needle.len() > chars.len() {
+        return None;
+    }
+    let from = from.min(chars.len());
+    let starts: Box<dyn Iterator<Item = usize>> = if backward {
+        Box::new((0..from).rev())
+    } else {
+        Box::new((from..chars.len()).chain(0..from))
+    };
+    starts
+        .filter(|&start| folds_to(chars, start, needle))
+        .map(|start| (start, start + needle.len()))
+        .next()
+}
+
+fn find_all_fold(chars: &[char], needle: &[char]) -> Vec<(usize, usize)> {
+    if needle.is_empty() || needle.len() > chars.len() {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    let mut at = 0;
+    while at + needle.len() <= chars.len() {
+        if folds_to(chars, at, needle) {
+            found.push((at, at + needle.len()));
+            at += needle.len();
+        } else {
+            at += 1;
         }
     }
+    found
 }
 
 /// One query being typed, shared by the styles so a host reads one shape no
@@ -65,6 +167,7 @@ pub struct Query {
     prompt: &'static str,
     text: String,
     replacement: Option<String>,
+    flags: String,
     backward: bool,
 }
 
@@ -75,6 +178,7 @@ impl Query {
             prompt,
             text: String::new(),
             replacement: None,
+            flags: String::new(),
             backward,
         }
     }
@@ -86,6 +190,7 @@ impl Query {
             prompt,
             text: String::new(),
             replacement: Some(String::new()),
+            flags: String::new(),
             backward,
         }
     }
@@ -93,6 +198,12 @@ impl Query {
     /// What the style calls its prompt, for the host to draw.
     pub fn prompt(&self) -> &'static str {
         self.prompt
+    }
+
+    /// Change the prompt the host draws, when a live mode such as regexp
+    /// search makes a different name right.
+    pub fn set_prompt(&mut self, prompt: &'static str) {
+        self.prompt = prompt;
     }
 
     /// The characters typed into the search half so far.
@@ -104,6 +215,12 @@ impl Query {
     /// search answers `None`, even if replacement keys arrive.
     pub fn replacement(&self) -> Option<&str> {
         self.replacement.as_deref()
+    }
+
+    /// Flags typed after the closing slash of a substitution, such as `c`,
+    /// `g` or `i`. A plain search keeps this empty.
+    pub fn flags(&self) -> &str {
+        &self.flags
     }
 
     pub fn backward(&self) -> bool {
@@ -145,6 +262,16 @@ impl Query {
         if let Some(replacement) = self.replacement.as_mut() {
             replacement.pop();
         }
+    }
+
+    /// Add one flag character to a substitution.
+    pub fn push_flag(&mut self, c: char) {
+        self.flags.push(c);
+    }
+
+    /// Take the last flag character back; true when one was removed.
+    pub fn pop_flag(&mut self) -> bool {
+        self.flags.pop().is_some()
     }
 }
 

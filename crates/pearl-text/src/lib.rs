@@ -31,6 +31,6 @@ pub use buffer::Buffer;
 pub use dispatch::{execute, plain_handle};
 pub use input::{Code, Command, Key, Outcome};
 pub use keymap::{Encoding, KeyMap, Unreachable, help, plain, plain_help};
-pub use pattern::{Pattern, PatternError};
+pub use pattern::{Pattern, PatternError, PatternMatch, ReplacementStyle, expand_replacement};
 pub use plain::Plain;
 pub use search::{Needle, Query, find, find_all};

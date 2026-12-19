@@ -1,7 +1,7 @@
 //! Stories of the lite pattern language: one dialect for every editor style,
 //! with no dependency, no magic modes and no general regex engine behind it.
 
-use pearl_text::{Pattern, PatternError};
+use pearl_text::{Needle, Pattern, PatternError, ReplacementStyle, expand_replacement};
 use rstest::rstest;
 
 #[rstest]
@@ -240,4 +240,69 @@ fn given_a_shorthand_inside_a_class_when_it_searches_then_it_is_part_of_the_clas
         Pattern::compile(r"[\w-]+").expect("a shorthand in a class is part of the dialect");
     let chars: Vec<char> = "a-b c_d".chars().collect();
     assert_eq!(pattern.find_all(&chars), vec![(0, 3), (4, 7)]);
+}
+
+#[rstest]
+fn given_a_pattern_with_groups_when_it_matches_then_the_captures_are_kept() {
+    let pattern = Pattern::compile(r"(\w+)-(\d+)").expect("groups are part of the dialect");
+    let chars: Vec<char> = "ab-12 cd-3".chars().collect();
+    let found = pattern.find_all_matches(&chars);
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[0].range(), (0, 5));
+    assert_eq!(found[0].group(0), Some((0, 5)));
+    assert_eq!(found[0].group(1), Some((0, 2)));
+    assert_eq!(found[0].group(2), Some((3, 5)));
+    assert_eq!(found[1].group(1), Some((6, 8)));
+    assert_eq!(found[1].group(2), Some((9, 10)));
+}
+
+#[rstest]
+fn given_a_case_switch_when_a_pattern_matches_then_case_is_folded_or_kept() {
+    let folded = Pattern::compile(r"\cfoo").expect("a case switch is part of the dialect");
+    let chars: Vec<char> = "FOO foo".chars().collect();
+    assert_eq!(folded.find_all(&chars), vec![(0, 3), (4, 7)]);
+    let sensitive = Pattern::compile(r"\Cfoo").expect("a case switch is part of the dialect");
+    assert_eq!(sensitive.find_all(&chars), vec![(4, 7)]);
+    let default_folded = Pattern::compile_with("foo", true).expect("the compile option folds case");
+    assert_eq!(default_folded.find_all(&chars), vec![(0, 3), (4, 7)]);
+}
+
+#[rstest]
+fn given_groups_when_a_vim_replacement_expands_then_the_whole_match_and_groups_appear() {
+    let pattern = Pattern::compile(r"(\w+)-(\d+)").expect("groups are part of the dialect");
+    let chars: Vec<char> = "ab-12".chars().collect();
+    let found = pattern.find_match(&chars, 0, false).expect("a match");
+    let words = expand_replacement(r"<\2|\1>&", &chars, &found, ReplacementStyle::Vim);
+    assert_eq!(words, "<12|ab>ab-12");
+}
+
+#[rstest]
+fn given_groups_when_an_emacs_replacement_expands_then_escaped_ampersand_is_the_whole_match() {
+    let pattern = Pattern::compile(r"(\w+)-(\d+)").expect("groups are part of the dialect");
+    let chars: Vec<char> = "ab-12".chars().collect();
+    let found = pattern.find_match(&chars, 0, false).expect("a match");
+    let words = expand_replacement(r"<\2|\1>\&", &chars, &found, ReplacementStyle::Emacs);
+    assert_eq!(words, "<12|ab>ab-12");
+}
+
+#[rstest]
+fn given_case_controls_when_a_replacement_expands_then_they_change_the_case_it_writes() {
+    let pattern = Pattern::compile(r"(\w+)").expect("groups are part of the dialect");
+    let chars: Vec<char> = "hello".chars().collect();
+    let found = pattern.find_match(&chars, 0, false).expect("a match");
+    assert_eq!(
+        expand_replacement(r"\U\1\E", &chars, &found, ReplacementStyle::Emacs),
+        "HELLO"
+    );
+    assert_eq!(
+        expand_replacement(r"\u\1", &chars, &found, ReplacementStyle::Vim),
+        "Hello"
+    );
+}
+
+#[rstest]
+fn given_a_needle_with_case_folding_when_it_searches_then_literal_words_fold() {
+    let needle = Needle::of_with("Hello", true);
+    let chars: Vec<char> = "say HELLO now".chars().collect();
+    assert_eq!(needle.find_all(&chars), vec![(4, 9)]);
 }
