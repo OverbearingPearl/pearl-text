@@ -602,3 +602,18 @@ fn given_chinese_when_find_all_runs_then_matches_are_character_ranges() {
     let needle: Vec<char> = "队列".chars().collect();
     assert_eq!(pearl_text::find_all(&chars, &needle), vec![(0, 2), (4, 6)]);
 }
+
+#[rstest]
+fn given_no_edit_when_chars_are_read_twice_then_the_same_snapshot_is_shared() {
+    let mut buffer = Buffer::new("中🙂ab");
+    let first = buffer.chars_snapshot();
+    let second = buffer.chars_snapshot();
+    assert!(std::rc::Rc::ptr_eq(&first, &second));
+    buffer.insert("x");
+    let third = buffer.chars_snapshot();
+    assert!(!std::rc::Rc::ptr_eq(&first, &third));
+    assert_eq!(*third, vec!['中', '🙂', 'a', 'b', 'x']);
+    buffer.undo();
+    let after_undo = buffer.chars_snapshot();
+    assert_eq!(*after_undo, vec!['中', '🙂', 'a', 'b']);
+}

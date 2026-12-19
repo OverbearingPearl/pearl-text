@@ -2,8 +2,10 @@
 //! state of one draft: the characters, the caret, a live selection and the
 //! edits that can still be taken back. It knows nothing about keys or screens.
 
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::ops::Range;
+use std::rc::Rc;
 
 /// How many edits a buffer remembers. Grouped commands count as one, so a
 /// paragraph's worth of typing and several rewrites fit well inside this.
@@ -34,7 +36,7 @@ struct Edit {
 type History = VecDeque<Edit>;
 
 /// The text being written, and where the writing is.
-#[derive(Debug, Clone, Eq)]
+#[derive(Debug, Clone)]
 pub struct Buffer {
     text: String,
     len_chars: usize,
@@ -44,6 +46,9 @@ pub struct Buffer {
     /// Byte offset of every character, with the text length as the final
     /// sentinel. Replacing a char costs one splice, and lookups are O(1).
     char_bytes: Vec<usize>,
+    /// The characters of the text, rebuilt only when the revision changes.
+    /// Readers share one snapshot instead of converting the draft each time.
+    chars_cache: RefCell<(u64, Rc<Vec<char>>)>,
     /// Where a selection was planted, when one is live.
     mark: Option<usize>,
     undo: History,
@@ -72,6 +77,8 @@ impl Default for Buffer {
         Self::new("")
     }
 }
+
+impl Eq for Buffer {}
 
 fn char_offsets(text: &str) -> Vec<usize> {
     text.char_indices()
@@ -112,6 +119,7 @@ impl Buffer {
             caret_byte: text.len(),
             len_chars: caret,
             char_bytes,
+            chars_cache: RefCell::new((u64::MAX, Rc::new(Vec::new()))),
             text,
             caret,
             mark: None,
@@ -154,6 +162,20 @@ impl Buffer {
 
     pub fn len_chars(&self) -> usize {
         self.len_chars
+    }
+
+    /// The characters of the draft, shared from a snapshot that is rebuilt
+    /// only when the revision changes. Readers clone the handle, not the chars.
+    pub fn chars_snapshot(&self) -> Rc<Vec<char>> {
+        {
+            let cache = self.chars_cache.borrow();
+            if cache.0 == self.revision {
+                return Rc::clone(&cache.1);
+            }
+        }
+        let chars = Rc::new(self.text.chars().collect::<Vec<char>>());
+        *self.chars_cache.borrow_mut() = (self.revision, Rc::clone(&chars));
+        chars
     }
 
     /// A counter that changes whenever the words change. Two readings that
