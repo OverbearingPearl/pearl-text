@@ -853,40 +853,48 @@ fn matches(
         }
         Expr::Repeat { expr, min, max } => {
             let cap = max.unwrap_or_else(|| chars.len().saturating_sub(pos) + 1);
-            let mut all = Vec::new();
             if cap < *min {
-                return all;
+                return Vec::new();
             }
-            for count in (*min..=cap).rev() {
-                let mut current = vec![keep(pos, &caps)];
-                for _ in 0..count {
-                    let mut next = Vec::new();
-                    for state in current {
-                        next.extend(matches(expr, chars, state, steps, case_insensitive));
-                        if next.len() > RESULT_LIMIT {
-                            break;
-                        }
-                    }
-                    let mut seen = Vec::new();
-                    next.retain(|state| {
-                        if seen.contains(&state.pos) {
-                            false
-                        } else {
-                            seen.push(state.pos);
-                            true
-                        }
-                    });
-                    current = next;
-                    if current.is_empty() {
+            let mut levels: Vec<Vec<State>> = vec![vec![keep(pos, &caps)]];
+            let mut count = 0usize;
+            while count < cap {
+                let previous = levels.last().expect("a level exists");
+                let mut next = Vec::new();
+                for state in previous.clone() {
+                    next.extend(matches(expr, chars, state, steps, case_insensitive));
+                    if next.len() > RESULT_LIMIT {
                         break;
                     }
                 }
-                if current.is_empty() {
-                    continue;
-                }
-                all.extend(current);
-                if all.len() > RESULT_LIMIT {
+                let mut seen = Vec::new();
+                next.retain(|state| {
+                    if seen.contains(&state.pos) {
+                        false
+                    } else {
+                        seen.push(state.pos);
+                        true
+                    }
+                });
+                if next.is_empty()
+                    || (next.len() == previous.len()
+                        && next
+                            .iter()
+                            .zip(previous)
+                            .all(|(left, right)| left.pos == right.pos))
+                {
                     break;
+                }
+                levels.push(next);
+                count += 1;
+            }
+            let mut all = Vec::new();
+            if *min < levels.len() {
+                for count in (*min..levels.len()).rev() {
+                    all.extend(levels[count].iter().cloned());
+                    if all.len() > RESULT_LIMIT {
+                        break;
+                    }
                 }
             }
             all
@@ -997,32 +1005,42 @@ fn ends_plain(
         }
         Expr::Repeat { expr, min, max } => {
             let cap = max.unwrap_or_else(|| chars.len().saturating_sub(pos) + 1);
-            let mut all = Vec::new();
             if cap < *min {
-                return all;
+                return Vec::new();
             }
-            for count in (*min..=cap).rev() {
-                let mut current = vec![pos];
-                for _ in 0..count {
-                    let mut next = Vec::new();
-                    for at in current {
-                        next.extend(ends_plain(expr, chars, at, steps, case_insensitive));
-                        if next.len() > RESULT_LIMIT {
-                            break;
-                        }
-                    }
-                    next.dedup();
-                    current = next;
-                    if current.is_empty() {
+            let mut levels: Vec<Vec<usize>> = vec![vec![pos]];
+            let mut count = 0usize;
+            while count < cap {
+                let previous = levels.last().expect("a level exists");
+                let mut next = Vec::new();
+                for at in previous {
+                    next.extend(ends_plain(expr, chars, *at, steps, case_insensitive));
+                    if next.len() > RESULT_LIMIT {
                         break;
                     }
                 }
-                if current.is_empty() {
-                    continue;
-                }
-                all.extend(current);
-                if all.len() > RESULT_LIMIT {
+                let mut seen = Vec::new();
+                next.retain(|at| {
+                    if seen.contains(at) {
+                        false
+                    } else {
+                        seen.push(*at);
+                        true
+                    }
+                });
+                if next.is_empty() || next == *previous {
                     break;
+                }
+                levels.push(next);
+                count += 1;
+            }
+            let mut all = Vec::new();
+            if *min < levels.len() {
+                for count in (*min..levels.len()).rev() {
+                    all.extend(levels[count].iter().copied());
+                    if all.len() > RESULT_LIMIT {
+                        break;
+                    }
                 }
             }
             all
