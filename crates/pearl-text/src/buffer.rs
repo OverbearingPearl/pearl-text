@@ -265,12 +265,20 @@ impl Buffer {
         self.remember(bytes.clone(), piece);
         let inserted = piece.chars().count();
         let delta = piece.len() as isize - (bytes.end - bytes.start) as isize;
-        let piece_offsets: Vec<usize> = piece
-            .char_indices()
-            .map(|(offset, _)| bytes.start + offset)
-            .collect();
-        self.char_bytes
-            .splice(chars.start..chars.end, piece_offsets);
+        if inserted == 0 {
+            self.char_bytes
+                .splice(chars.start..chars.end, std::iter::empty::<usize>());
+        } else if inserted == 1 {
+            self.char_bytes
+                .splice(chars.start..chars.end, std::iter::once(bytes.start));
+        } else {
+            let piece_offsets: Vec<usize> = piece
+                .char_indices()
+                .map(|(offset, _)| bytes.start + offset)
+                .collect();
+            self.char_bytes
+                .splice(chars.start..chars.end, piece_offsets);
+        }
         let tail = chars.start + inserted;
         for pos in &mut self.char_bytes[tail..] {
             *pos = (*pos as isize + delta) as usize;

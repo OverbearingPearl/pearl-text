@@ -247,23 +247,27 @@ impl Pattern {
 
     fn match_at(&self, chars: &[char], at: usize) -> Option<PatternMatch> {
         let mut steps = STEP_LIMIT;
+        if self.groups == 0 {
+            let end = ends_plain(&self.expr, chars, at, &mut steps, self.case_insensitive)
+                .into_iter()
+                .next()?;
+            return Some(PatternMatch {
+                from: at,
+                to: end,
+                groups: Vec::new(),
+            });
+        }
         let state = State {
             pos: at,
-            caps: if self.groups == 0 {
-                Vec::new()
-            } else {
-                vec![None; self.groups + 1]
-            },
+            caps: vec![None; self.groups + 1],
         };
         let mut end = matches(&self.expr, chars, state, &mut steps, self.case_insensitive)
             .into_iter()
             .next()?;
-        if self.groups > 0 {
-            if end.caps.is_empty() {
-                end.caps = vec![None; self.groups + 1];
-            }
-            end.caps[0] = Some((at, end.pos));
+        if end.caps.is_empty() {
+            end.caps = vec![None; self.groups + 1];
         }
+        end.caps[0] = Some((at, end.pos));
         Some(PatternMatch {
             from: at,
             to: end.pos,
@@ -897,6 +901,133 @@ fn matches(
             }
             found
         }
+    };
+    out.into_iter().take(RESULT_LIMIT).collect()
+}
+
+/// The fast path for patterns with no capture groups: plain end positions,
+/// without a capture vector on every state.
+fn ends_plain(
+    expr: &Expr,
+    chars: &[char],
+    pos: usize,
+    steps: &mut usize,
+    case_insensitive: bool,
+) -> Vec<usize> {
+    if *steps == 0 {
+        return Vec::new();
+    }
+    *steps -= 1;
+    let out = match expr {
+        Expr::Empty => vec![pos],
+        Expr::Lit(c) => match chars.get(pos) {
+            Some(found) if chars_equal(*found, *c, case_insensitive) => vec![pos + 1],
+            _ => Vec::new(),
+        },
+        Expr::Any => {
+            if pos < chars.len() && chars[pos] != '\n' {
+                vec![pos + 1]
+            } else {
+                Vec::new()
+            }
+        }
+        Expr::Start => {
+            if pos == 0 || chars.get(pos.wrapping_sub(1)) == Some(&'\n') {
+                vec![pos]
+            } else {
+                Vec::new()
+            }
+        }
+        Expr::End => {
+            if pos == chars.len() || chars.get(pos) == Some(&'\n') {
+                vec![pos]
+            } else {
+                Vec::new()
+            }
+        }
+        Expr::Class {
+            negated,
+            ranges,
+            shorthands,
+        } => match chars.get(pos) {
+            Some(c) if class_inside(*c, ranges, shorthands, case_insensitive) != *negated => {
+                vec![pos + 1]
+            }
+            _ => Vec::new(),
+        },
+        Expr::Shorthand { kind, negated } => match chars.get(pos) {
+            Some(c) if kind.matches(*c) != *negated => vec![pos + 1],
+            _ => Vec::new(),
+        },
+        Expr::Boundary { negated } => {
+            let before = pos > 0 && is_word(chars[pos - 1]);
+            let after = pos < chars.len() && is_word(chars[pos]);
+            if (before != after) != *negated {
+                vec![pos]
+            } else {
+                Vec::new()
+            }
+        }
+        Expr::Alt(branches) => {
+            let mut all = Vec::new();
+            for branch in branches {
+                all.extend(ends_plain(branch, chars, pos, steps, case_insensitive));
+                if all.len() > RESULT_LIMIT {
+                    break;
+                }
+            }
+            all
+        }
+        Expr::Seq(parts) => {
+            let mut current = vec![pos];
+            for part in parts {
+                let mut next = Vec::new();
+                for at in current {
+                    next.extend(ends_plain(part, chars, at, steps, case_insensitive));
+                    if next.len() > RESULT_LIMIT {
+                        break;
+                    }
+                }
+                current = next;
+                if current.is_empty() {
+                    break;
+                }
+            }
+            current
+        }
+        Expr::Repeat { expr, min, max } => {
+            let cap = max.unwrap_or_else(|| chars.len().saturating_sub(pos) + 1);
+            let mut all = Vec::new();
+            if cap < *min {
+                return all;
+            }
+            for count in (*min..=cap).rev() {
+                let mut current = vec![pos];
+                for _ in 0..count {
+                    let mut next = Vec::new();
+                    for at in current {
+                        next.extend(ends_plain(expr, chars, at, steps, case_insensitive));
+                        if next.len() > RESULT_LIMIT {
+                            break;
+                        }
+                    }
+                    next.dedup();
+                    current = next;
+                    if current.is_empty() {
+                        break;
+                    }
+                }
+                if current.is_empty() {
+                    continue;
+                }
+                all.extend(current);
+                if all.len() > RESULT_LIMIT {
+                    break;
+                }
+            }
+            all
+        }
+        Expr::Group { expr, .. } => ends_plain(expr, chars, pos, steps, case_insensitive),
     };
     out.into_iter().take(RESULT_LIMIT).collect()
 }
