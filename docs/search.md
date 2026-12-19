@@ -15,8 +15,11 @@ second matcher of its own.
 
 The syntax is `. ^ $ * + ? {m,n} [] () |` plus punctuation escapes and the
 shorthand classes `\w \W \d \D \s \S` and boundaries `\b \B`. `\(`,
-`\)`, `\|` and `\{` are accepted as aliases for hands trained elsewhere. Magic
-levels, backreferences, lookaround, POSIX classes and case switches are refused.
+`\)`, `\|` and `\{` are accepted as aliases for hands trained elsewhere.
+Groups capture, and `\c` and `\C` switch case folding; replacements expand
+`\0`..`\9`, the whole match, and the case controls `\U`, `\L`, `\E`, `\u`
+and `\l`. Magic levels, lookaround, POSIX classes and backreferences in the
+pattern itself are refused.
 An invalid pattern is an explicit `PatternError`, never a silent fall back to a
 literal needle.
 
