@@ -131,6 +131,9 @@ impl PatternMatch {
     }
 
     pub fn group(&self, index: usize) -> Option<(usize, usize)> {
+        if index == 0 {
+            return Some((self.from, self.to));
+        }
         self.groups.get(index).copied().flatten()
     }
 }
@@ -246,15 +249,21 @@ impl Pattern {
         let mut steps = STEP_LIMIT;
         let state = State {
             pos: at,
-            caps: vec![None; self.groups + 1],
+            caps: if self.groups == 0 {
+                Vec::new()
+            } else {
+                vec![None; self.groups + 1]
+            },
         };
         let mut end = matches(&self.expr, chars, state, &mut steps, self.case_insensitive)
             .into_iter()
             .next()?;
-        if end.caps.is_empty() {
-            end.caps = vec![None; self.groups + 1];
+        if self.groups > 0 {
+            if end.caps.is_empty() {
+                end.caps = vec![None; self.groups + 1];
+            }
+            end.caps[0] = Some((at, end.pos));
         }
-        end.caps[0] = Some((at, end.pos));
         Some(PatternMatch {
             from: at,
             to: end.pos,
