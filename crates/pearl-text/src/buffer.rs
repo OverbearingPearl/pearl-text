@@ -34,13 +34,16 @@ struct Edit {
 type History = VecDeque<Edit>;
 
 /// The text being written, and where the writing is.
-#[derive(Debug, Clone, Default, Eq)]
+#[derive(Debug, Clone, Eq)]
 pub struct Buffer {
     text: String,
     len_chars: usize,
     caret: usize,
     /// UTF-8 boundary of the caret, so local edits need no prefix scan.
     caret_byte: usize,
+    /// Byte offset of every character, with the text length as the final
+    /// sentinel. Replacing a char costs one splice, and lookups are O(1).
+    char_bytes: Vec<usize>,
     /// Where a selection was planted, when one is live.
     mark: Option<usize>,
     undo: History,
@@ -62,6 +65,19 @@ impl PartialEq for Buffer {
             && self.same_history(&self.undo, &other.undo)
             && self.same_history(&self.redo, &other.redo)
     }
+}
+
+impl Default for Buffer {
+    fn default() -> Self {
+        Self::new("")
+    }
+}
+
+fn char_offsets(text: &str) -> Vec<usize> {
+    text.char_indices()
+        .map(|(byte, _)| byte)
+        .chain(std::iter::once(text.len()))
+        .collect()
 }
 
 impl Buffer {
@@ -91,9 +107,11 @@ impl Buffer {
     pub fn new(text: impl Into<String>) -> Self {
         let text = text.into();
         let caret = text.chars().count();
+        let char_bytes = char_offsets(&text);
         Self {
             caret_byte: text.len(),
             len_chars: caret,
+            char_bytes,
             text,
             caret,
             mark: None,
@@ -171,39 +189,7 @@ impl Buffer {
     }
 
     fn byte_at(&self, caret: usize) -> usize {
-        if self.len_chars == self.text.len() {
-            return caret;
-        }
-        if caret == self.caret {
-            return self.caret_byte;
-        }
-        if caret == self.len_chars {
-            return self.text.len();
-        }
-        if caret > self.caret && self.len_chars - caret < caret - self.caret {
-            return self
-                .text
-                .char_indices()
-                .rev()
-                .nth(self.len_chars - caret - 1)
-                .map_or(0, |(at, _)| at);
-        }
-        if caret < self.caret && self.caret - caret <= caret {
-            return self.text[..self.caret_byte]
-                .char_indices()
-                .rev()
-                .nth(self.caret - caret - 1)
-                .map_or(0, |(at, _)| at);
-        }
-        let (start, skip) = if caret > self.caret {
-            (self.caret_byte, caret - self.caret)
-        } else {
-            (0, caret)
-        };
-        self.text[start..]
-            .char_indices()
-            .nth(skip)
-            .map_or(self.text.len(), |(at, _)| start + at)
+        self.char_bytes[caret.min(self.len_chars)]
     }
 
     fn move_to(&mut self, at: usize) {
@@ -256,6 +242,17 @@ impl Buffer {
         self.redo.clear();
         self.remember(bytes.clone(), piece);
         let inserted = piece.chars().count();
+        let delta = piece.len() as isize - (bytes.end - bytes.start) as isize;
+        let piece_offsets: Vec<usize> = piece
+            .char_indices()
+            .map(|(offset, _)| bytes.start + offset)
+            .collect();
+        self.char_bytes
+            .splice(chars.start..chars.end, piece_offsets);
+        let tail = chars.start + inserted;
+        for pos in &mut self.char_bytes[tail..] {
+            *pos = (*pos as isize + delta) as usize;
+        }
         self.caret_byte = bytes.start + piece.len();
         self.text.replace_range(bytes, piece);
         self.len_chars = self.len_chars - chars.len() + inserted;
@@ -429,6 +426,7 @@ impl Buffer {
         std::mem::swap(&mut self.caret, &mut edit.caret);
         std::mem::swap(&mut self.caret_byte, &mut edit.caret_byte);
         std::mem::swap(&mut self.len_chars, &mut edit.len_chars);
+        self.char_bytes = char_offsets(&self.text);
         self.mark = None;
         edit
     }
@@ -578,6 +576,7 @@ impl Buffer {
         self.caret = end;
         self.caret_byte = bytes.end;
         self.text.replace_range(bytes, &swapped);
+        self.char_bytes = char_offsets(&self.text);
         self.mark = None;
     }
 
@@ -587,6 +586,10 @@ impl Buffer {
         self.mark = None;
         self.remember(self.caret_byte..self.caret_byte, "\n");
         self.text.insert(self.caret_byte, '\n');
+        self.char_bytes.insert(self.caret, self.caret_byte);
+        for pos in &mut self.char_bytes[self.caret + 1..] {
+            *pos += 1;
+        }
         self.len_chars += 1;
     }
 
