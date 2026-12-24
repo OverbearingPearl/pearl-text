@@ -31,6 +31,8 @@ make test     # the stories in crates/*/tests/
 - **Built on:** nothing — this is the ground the others stand on.
 - **Used by:** [pearl-vim](https://github.com/OverbearingPearl/pearl-vim),
   [pearl-emacs](https://github.com/OverbearingPearl/pearl-emacs),
+  [pearl-input](https://github.com/OverbearingPearl/pearl-tui),
+  [pearl-ui](https://github.com/OverbearingPearl/pearl-agent),
   [pearl-keys-playground](https://github.com/OverbearingPearl/pearl-keys-playground),
   and the editors inside [pearl-agent](https://github.com/OverbearingPearl/pearl-agent).
 

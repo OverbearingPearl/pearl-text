@@ -53,7 +53,9 @@ this family; `config/ci.toml` is this repository's own.
 - **Built on:** nothing -- this is the ground the others stand on.
 - **Used by:** [pearl-vim](https://crates.io/crates/pearl-vim),
   [pearl-emacs](https://crates.io/crates/pearl-emacs),
-  [pearl-keys-playground](https://crates.io/crates/pearl-keys-playground),
-  and the editors inside [pearl-agent](https://crates.io/crates/pearl-agent).
+  [pearl-input](https://crates.io/crates/pearl-input),
+  [pearl-ui](https://crates.io/crates/pearl-ui) in
+  [pearl-agent](https://crates.io/crates/pearl-agent), and
+  [pearl-keys-playground](https://crates.io/crates/pearl-keys-playground).
 
 See [the family map](https://github.com/OverbearingPearl/pearl-agent#the-family) for the whole set.
