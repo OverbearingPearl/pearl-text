@@ -33,6 +33,84 @@ fn given_unicode_spaces_when_moving_by_word_then_the_mark_stays_put() {
 }
 
 #[rstest]
+fn given_a_run_of_han_when_moving_back_by_word_then_one_character_is_one_word() {
+    let mut buffer = Buffer::new("任务队列");
+    buffer.last();
+    buffer.word_left();
+    assert_eq!(buffer.caret(), 3, "a run of Han went back as one word");
+    buffer.word_left();
+    assert_eq!(buffer.caret(), 2);
+}
+
+#[rstest]
+fn given_a_run_of_han_when_moving_forward_by_word_then_one_character_is_one_word() {
+    let mut buffer = Buffer::new("任务队列");
+    buffer.first();
+    buffer.word_right();
+    assert_eq!(buffer.caret(), 1, "a run of Han went forward as one word");
+}
+
+#[rstest]
+fn given_mixed_han_and_latin_when_moving_back_by_word_then_the_latin_run_stays_whole() {
+    let mut buffer = Buffer::new("用rust写代码");
+    buffer.last();
+    for _ in 0..4 {
+        buffer.word_left();
+    }
+    assert_eq!(
+        buffer.caret(),
+        1,
+        "the Latin run was not one word inside the Han"
+    );
+    buffer.word_left();
+    assert_eq!(buffer.caret(), 0, "the Han character did not stand alone");
+}
+
+#[rstest]
+fn given_han_punctuation_when_moving_back_by_word_then_the_mark_stops_at_the_mark() {
+    let mut buffer = Buffer::new("你好，世界。");
+    buffer.last();
+    buffer.word_left();
+    assert_eq!(buffer.caret(), 5, "the full stop was swallowed by 界");
+    buffer.word_left();
+    assert_eq!(buffer.caret(), 4, "the whole run of Han went back at once");
+}
+
+#[rstest]
+fn given_a_han_sentence_when_killing_a_word_then_one_character_goes() {
+    let mut buffer = Buffer::new("你好，世界。");
+    buffer.first();
+    let killed = buffer.kill_word(true);
+    assert_eq!(killed, "你", "a whole sentence was killed as one word");
+    assert_eq!(buffer.text(), "好，世界。");
+}
+
+#[rstest]
+fn given_a_han_sentence_when_killing_backward_a_word_then_only_the_mark_behind_goes() {
+    let mut buffer = Buffer::new("你好，世界。");
+    buffer.last();
+    let killed = buffer.kill_word(false);
+    assert_eq!(killed, "。", "the whole sentence came back as one word");
+    assert_eq!(buffer.text(), "你好，世界");
+}
+
+#[rstest]
+fn given_a_han_sentence_when_killing_backward_twice_then_one_character_goes_each_time() {
+    let mut buffer = Buffer::new("任务队列");
+    buffer.last();
+    assert_eq!(buffer.kill_word(false), "列");
+    assert_eq!(buffer.kill_word(false), "队");
+    assert_eq!(buffer.text(), "任务");
+}
+
+#[rstest]
+fn given_a_han_run_when_copying_the_word_then_one_character_is_copied() {
+    let mut buffer = Buffer::new("任务队列");
+    buffer.first();
+    assert_eq!(buffer.copy_word(), "任");
+}
+
+#[rstest]
 fn given_a_buffer_when_a_character_is_typed_then_it_lands_at_the_caret() {
     let mut buffer = Buffer::new("hello world");
     buffer.set_caret(5);
