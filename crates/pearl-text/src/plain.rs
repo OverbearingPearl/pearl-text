@@ -79,9 +79,15 @@ impl Plain {
             // A copy leaves the mark standing: the words are still selected
             // after `C-c`, and a following paste can replace them.
             Some(Command::CopySelection) => crate::dispatch::copy_selection(buffer, killed),
-            Some(command @ (Command::Submit | Command::Leave | Command::Cancel)) => {
-                Outcome::Host(command)
-            }
+            // The verbs a field cannot carry out alone. `C-g` reaches here
+            // only with no question open: inside one, `query_key` has already
+            // claimed it as the cancel it has always been.
+            Some(
+                command @ (Command::Submit
+                | Command::Leave
+                | Command::Cancel
+                | Command::ExternalEditor),
+            ) => Outcome::Host(command),
             Some(command) => execute(command, buffer, killed).unwrap_or(Outcome::Ignored),
             None => {
                 if let Code::Char(c) = key.code {

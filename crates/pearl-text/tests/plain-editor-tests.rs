@@ -166,3 +166,42 @@ fn given_a_pattern_query_when_it_is_typed_then_the_lite_dialect_matches() {
     press(&mut plain, &mut buffer, &mut killed, Key::ch('f').ctrl());
     assert_eq!(buffer.caret(), 4, "the next match was not found");
 }
+
+#[test]
+fn given_a_plain_field_with_a_draft_when_c_g_arrives_then_the_host_is_asked_for_the_external_editor()
+ {
+    let mut editor = Plain::new();
+    let mut buffer = Buffer::new("words to edit");
+    let mut killed = String::new();
+
+    let outcome = editor.handle(Key::ch('g').ctrl(), &mut buffer, &plain(), &mut killed);
+
+    assert_eq!(
+        outcome,
+        Outcome::Host(Command::ExternalEditor),
+        "C-g did not reach the host"
+    );
+    assert_eq!(buffer.text(), "words to edit");
+}
+
+#[test]
+fn given_a_query_is_open_when_c_g_arrives_then_it_still_cancels_and_asks_nothing_of_the_host() {
+    let mut editor = Plain::new();
+    let mut buffer = Buffer::new("one shape two");
+    let mut killed = String::new();
+    buffer.set_caret(0);
+
+    press(&mut editor, &mut buffer, &mut killed, Key::ch('f').ctrl());
+    for c in "shape".chars() {
+        press(&mut editor, &mut buffer, &mut killed, Key::ch(c));
+    }
+    let outcome = press(&mut editor, &mut buffer, &mut killed, Key::ch('g').ctrl());
+
+    assert_eq!(
+        outcome,
+        Outcome::Handled,
+        "C-g inside a question left the field for the host"
+    );
+    assert!(editor.query().is_none(), "C-g did not close the question");
+    assert_eq!(buffer.caret(), 0, "C-g did not put the caret back");
+}

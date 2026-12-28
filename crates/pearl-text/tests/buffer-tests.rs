@@ -473,6 +473,7 @@ fn given_the_plain_help_when_it_is_read_then_it_names_the_chords_a_field_answers
         "C-SPC",
         "C-c|C-x|C-v",
         "C-k|C-w",
+        "C-g",
         "C-f",
         "C-r",
         "Tab",

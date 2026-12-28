@@ -15,7 +15,11 @@ use crate::{Buffer, Code, Command, Key, KeyMap, Outcome};
 pub fn plain_handle(key: Key, buffer: &mut Buffer, map: &KeyMap, killed: &mut String) -> Outcome {
     if let Some(command) = map.on(key) {
         return match command {
-            Command::Submit | Command::Leave | Command::Cancel => Outcome::Host(command),
+            // A host verb: a field names it, and only a host that owns a
+            // terminal and a process can carry it out.
+            Command::Submit | Command::Leave | Command::Cancel | Command::ExternalEditor => {
+                Outcome::Host(command)
+            }
             Command::CopySelection => copy_selection(buffer, killed),
             other => execute(other, buffer, killed).unwrap_or(Outcome::Ignored),
         };

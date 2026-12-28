@@ -81,9 +81,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
+name = "pearl-gwt"
+version = "0.1.3"
+source = "git+https://github.com/OverbearingPearl/pearl-gwt.git#8f278438e206a38e41af0869b765fbe33360b08c"
+dependencies = [
+ "pearl-gwt-macros",
+]
+
+[[package]]
+name = "pearl-gwt-macros"
+version = "0.1.3"
+source = "git+https://github.com/OverbearingPearl/pearl-gwt.git#8f278438e206a38e41af0869b765fbe33360b08c"
+dependencies = [
+ "proc-macro2",
+ "quote",
+]
+
+[[package]]
 name = "pearl-text"
 version = "0.1.8"
 dependencies = [
+ "pearl-gwt",
  "rstest",
 ]
 

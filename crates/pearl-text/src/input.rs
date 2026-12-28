@@ -195,6 +195,11 @@ pub enum Command {
     /// carry it out: the same key can cycle the view from the middle to the
     /// top and bottom on one press after another.
     Recenter,
+    /// Hand the draft over to the person's own editor (`C-g` in a plain
+    /// field). A terminal and a process belong to the host: the field names
+    /// the verb and leaves the words alone, and a host writes them out, runs
+    /// `$VISUAL` or `$EDITOR`, and puts back what came home.
+    ExternalEditor,
 }
 
 /// What an editor did with a key.

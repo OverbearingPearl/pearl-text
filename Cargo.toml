@@ -12,6 +12,7 @@ authors = ["OverbearingPearl"]
 
 [workspace.dependencies]
 rstest = "0.29"
+pearl-gwt = { git = "https://github.com/OverbearingPearl/pearl-gwt.git", version = "0.1.3" }
 
 [profile.dev.package."*"]
 debug = 0

@@ -5,6 +5,7 @@
 //! comes out has to be able to come back, which means the ring outlives one
 //! keypress.
 
+use pearl_gwt::gwt;
 use pearl_text::{Buffer, Command, Key, Outcome, plain, plain_handle};
 
 #[test]
@@ -46,4 +47,27 @@ fn given_a_plain_field_and_an_empty_ring_when_yank_is_pressed_then_nothing_happe
 
     assert_eq!(outcome, Outcome::Ignored);
     assert_eq!(buffer.text(), "keep these words");
+}
+
+gwt! {
+    given "a plain field holding a draft"
+    when "C-g arrives"
+    then "the field asks the host for the external editor and writes nothing itself" {
+        let map = plain();
+        let mut buffer = Buffer::new("words to edit");
+        let mut killed = String::new();
+
+        let outcome = plain_handle(Key::ch('g').ctrl(), &mut buffer, &map, &mut killed);
+
+        assert_eq!(
+            outcome,
+            Outcome::Host(Command::ExternalEditor),
+            "the field did not hand the draft to the host"
+        );
+        assert_eq!(
+            buffer.text(),
+            "words to edit",
+            "the field changed the words instead of asking the host"
+        );
+    }
 }

@@ -19,14 +19,19 @@ prompt and hands every key to `handle`. A host with an F1 page draws
 | `C-v` | paste the kill string |
 | `C-Space` | plant or lift the mark |
 | `C-k` | kill to the end of the line |
+| `C-g` | hand the draft to the system editor |
 | `C-w` | kill the word behind the caret |
 | arrows, Home, End, Backspace, Del | the field's own keys |
 
 Printable characters write at the caret. `Enter`, `Esc` and any other key the
-host bound as `Submit`, `Leave`, `Cancel` or `Recenter` come back as
+host bound as `Submit`, `Leave`, `Cancel`, `Recenter` or `ExternalEditor` come back as
 `Outcome::Host` so the host keeps its own meaning for them. `Recenter` is the
 one host verb whose key belongs to an editor's table: emacs's `C-l` names it,
-but only a host that owns a screen can put the caret's row on it.
+but only a host that owns a screen can put the caret's row on it. `ExternalEditor`
+is the same kind of verb for the editor a person already has: a terminal and a
+process belong to the host, so the field names it (`C-g`, with no question
+open) and leaves the words alone; the host writes them out, runs `$VISUAL` or
+`$EDITOR`, and puts back what came home. Inside a question `C-g` still cancels.
 
 ## Questions
 

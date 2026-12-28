@@ -139,6 +139,10 @@ pub fn plain() -> KeyMap {
         (Key::ch('k').ctrl(), Command::KillToLineEnd),
         (Key::ch('w').ctrl(), Command::KillWordBackward),
         (Key::ch('f').ctrl(), Command::Find),
+        // The one chord a plain field needs a host for: a terminal and a
+        // process are the host's, so the key is named here and carried out
+        // there. Inside a question C-g still means what it always did.
+        (Key::ch('g').ctrl(), Command::ExternalEditor),
         // Some terminals fold C-h into Backspace; C-r is the other door to
         // the same question. Neither steals a key the field already used.
         (Key::ch('h').ctrl(), Command::Replace),
@@ -176,6 +180,10 @@ pub fn plain_help() -> Vec<(&'static str, &'static str)> {
         ("C-SPC", "mark or lift the start of a selection"),
         ("C-c|C-x|C-v", "copy, cut and paste the marked words"),
         ("C-k|C-w", "kill to the end of the line, or the word behind"),
+        (
+            "C-g",
+            "edit the draft in the system editor; a host runs $VISUAL or $EDITOR",
+        ),
         (
             "C-f",
             "find; each letter narrows it, C-f steps on, \u{23ce} confirms, \u{241b} or C-g puts the caret back",
