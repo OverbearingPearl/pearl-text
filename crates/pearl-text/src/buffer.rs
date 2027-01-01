@@ -2,6 +2,7 @@
 //! state of one draft: the characters, the caret, a live selection and the
 //! edits that can still be taken back. It knows nothing about keys or screens.
 
+use crate::words::{word_end, word_start};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::ops::Range;
@@ -87,123 +88,9 @@ fn char_offsets(text: &str) -> Vec<usize> {
         .collect()
 }
 
-/// What a word is made of, as far as the caret is concerned. Letters and
-/// digits cluster into one word and punctuation is a word of its own, which
-/// is what a space-separated script needs. A script written without spaces
-/// gets no such help from the text: see [`Class::Han`].
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Class {
-    Space,
-    Punct,
-    /// A character from a script that does not put spaces between its words.
-    /// There is no dictionary here, so a run of these is not one word and
-    /// guessing where the words end would be wrong far more often than it
-    /// was right: each character is a word, and the person presses the key
-    /// once per character.
-    Han,
-    Word,
-}
-
-fn class_of(c: char) -> Class {
-    if c.is_whitespace() {
-        Class::Space
-    } else if is_han(c) {
-        Class::Han
-    } else if c.is_alphanumeric() || c == '_' {
-        Class::Word
-    } else {
-        Class::Punct
-    }
-}
-
-/// Whether a character belongs to a script written without spaces between
-/// its words: the ideographs of Chinese and Japanese, and the kana around
-/// them. Hangul is left out on purpose -- Korean puts spaces between its
-/// words, so a run of it is already one word. Thai and the other scripts of
-/// the family are not here yet.
-fn is_han(c: char) -> bool {
-    matches!(
-        c as u32,
-        0x3040..=0x30FF     // hiragana and katakana
-            | 0x3400..=0x4DBF   // ideographs, extension A
-            | 0x4E00..=0x9FFF   // ideographs
-            | 0xF900..=0xFAFF   // compatibility ideographs
-            | 0x20000..=0x2A6DF // extension B
-            | 0x2A700..=0x2EBEF // extensions C through F
-            | 0x2F800..=0x2FA1F // compatibility supplement
-            | 0x30000..=0x3134F // extension G
-    )
-}
-
-/// The start of the word before `at`, spaces left where they are. A Han
-/// character is a word of one.
-fn take_backward(chars: &[char], at: usize) -> usize {
-    if at == 0 || class_of(chars[at - 1]) == Class::Space {
-        return at;
-    }
-    let class = class_of(chars[at - 1]);
-    if class == Class::Han {
-        return at - 1;
-    }
-    let mut from = at - 1;
-    while from > 0 && class_of(chars[from - 1]) == class {
-        from -= 1;
-    }
-    from
-}
-
-/// The end of the word starting at `at`, spaces left where they are. A Han
-/// character is a word of one.
-fn take_forward(chars: &[char], at: usize) -> usize {
-    if at >= chars.len() || class_of(chars[at]) == Class::Space {
-        return at;
-    }
-    let class = class_of(chars[at]);
-    let mut to = at + 1;
-    if class != Class::Han {
-        while to < chars.len() && class_of(chars[to]) == class {
-            to += 1;
-        }
-    }
-    to
-}
-
-/// Where `M-b` lands: over the spaces before the caret, then back over one
-/// word.
-fn word_start(chars: &[char], caret: usize) -> usize {
-    let mut at = caret.min(chars.len());
-    while at > 0 && class_of(chars[at - 1]) == Class::Space {
-        at -= 1;
-    }
-    take_backward(chars, at)
-}
-
-/// Where `M-f` lands: over one word and then the spaces behind it.
-fn word_end(chars: &[char], caret: usize) -> usize {
-    let mut at = caret.min(chars.len());
-    at = take_forward(chars, at);
-    while at < chars.len() && class_of(chars[at]) == Class::Space {
-        at += 1;
-    }
-    at
-}
-
-/// Spaces skipped forward when killing, with a break left for `C-k` to take.
-fn skip_spaces_forward(chars: &[char], mut at: usize) -> usize {
-    while at < chars.len() && class_of(chars[at]) == Class::Space && chars[at] != '\n' {
-        at += 1;
-    }
-    at
-}
-
-/// The same going back, again stopping at a break.
-fn skip_spaces_backward(chars: &[char], mut at: usize) -> usize {
-    while at > 0 && class_of(chars[at - 1]) == Class::Space && chars[at - 1] != '\n' {
-        at -= 1;
-    }
-    at
-}
-
+/// Where a word ends and begins is [`crate::words`]'s business; the buffer
+/// only asks it, so a host that walks words sees the same edges the caret
+/// stops at.
 impl Buffer {
     // Different replacements can lead through exactly the same drafts.
     fn same_history(&self, left: &History, right: &History) -> bool {
@@ -646,8 +533,9 @@ impl Buffer {
         self.move_to(at);
     }
 
-    /// Forward to the end of the word under or after the caret (`M-f`), and
-    /// over the spaces behind it.
+    /// Forward to the end of the word under or after the caret (`M-f`). The
+    /// blanks behind the word are left where they are: emacs stops at the
+    /// end of the word, and the next `M-f` crosses them.
     pub fn word_right(&mut self) {
         let chars = self.chars_snapshot();
         let at = word_end(&chars, self.caret);
@@ -671,20 +559,19 @@ impl Buffer {
         self.cut(start, self.caret)
     }
 
-    /// The word after the caret, breaks and spaces included up to its start
-    /// (`M-d`), or the one before it (`M-Backspace`).
+    /// The word after the caret, with the non-word characters between them,
+    /// up to where `M-f` would land (`M-d`), or the word before it up to
+    /// where `M-b` would land (`M-Backspace`).
     pub fn kill_word(&mut self, forward: bool) -> String {
         let chars = self.chars_snapshot();
         if forward {
-            let from = skip_spaces_forward(&chars, self.caret);
-            let at = take_forward(&chars, from);
+            let at = word_end(&chars, self.caret);
             if at == self.caret {
                 return String::new();
             }
             self.cut(self.caret, at)
         } else {
-            let back = skip_spaces_backward(&chars, self.caret);
-            let from = take_backward(&chars, back);
+            let from = word_start(&chars, self.caret);
             if from == self.caret {
                 return String::new();
             }
@@ -722,12 +609,12 @@ impl Buffer {
         self.len_chars += 1;
     }
 
-    /// The word under the caret and up to the end of it (`M-w`).
+    /// The words from the caret up to where `M-f` would land (`M-w`): the
+    /// non-word characters between them come along, as they do in emacs.
     pub fn copy_word(&self) -> String {
         let chars = self.chars_snapshot();
-        let from = skip_spaces_forward(&chars, self.caret);
-        let to = take_forward(&chars, from);
-        chars[from..to].iter().collect()
+        let to = word_end(&chars, self.caret);
+        chars[self.caret..to].iter().collect()
     }
 
     /// The whole line the caret is on, break included where it has one.

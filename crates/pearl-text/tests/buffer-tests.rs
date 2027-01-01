@@ -4,7 +4,9 @@
 //! a fact about the text and not about a screen: the surface's stories about
 //! rows and hints are in `pearl-tui`.
 
-use pearl_text::{Buffer, Code, Command, Encoding, Key, KeyMap, Outcome};
+use pearl_text::{
+    Buffer, Code, Command, Encoding, Key, KeyMap, Outcome, word_end, word_span, word_start,
+};
 use rstest::rstest;
 
 #[rstest]
@@ -29,34 +31,36 @@ fn given_unicode_spaces_when_moving_by_word_then_the_mark_stays_put() {
     buffer.first();
     buffer.toggle_mark();
     buffer.word_right();
-    assert_eq!(buffer.selection(), Some((0, 3)));
+    assert_eq!(buffer.selection(), Some((0, 1)));
 }
 
 #[rstest]
-fn given_a_run_of_han_when_moving_back_by_word_then_one_character_is_one_word() {
+fn given_a_run_of_han_when_moving_back_by_word_then_the_run_is_one_word() {
     let mut buffer = Buffer::new("任务队列");
     buffer.last();
     buffer.word_left();
-    assert_eq!(buffer.caret(), 3, "a run of Han went back as one word");
-    buffer.word_left();
-    assert_eq!(buffer.caret(), 2);
+    assert_eq!(buffer.caret(), 0, "a run of Han went back one character");
 }
 
 #[rstest]
-fn given_a_run_of_han_when_moving_forward_by_word_then_one_character_is_one_word() {
+fn given_a_run_of_han_when_moving_forward_by_word_then_the_run_is_one_word() {
     let mut buffer = Buffer::new("任务队列");
     buffer.first();
     buffer.word_right();
-    assert_eq!(buffer.caret(), 1, "a run of Han went forward as one word");
+    assert_eq!(buffer.caret(), 4, "a run of Han went forward as one word");
 }
 
 #[rstest]
-fn given_mixed_han_and_latin_when_moving_back_by_word_then_the_latin_run_stays_whole() {
+fn given_mixed_han_and_latin_when_moving_back_by_word_then_the_scripts_stay_apart() {
     let mut buffer = Buffer::new("用rust写代码");
     buffer.last();
-    for _ in 0..4 {
-        buffer.word_left();
-    }
+    buffer.word_left();
+    assert_eq!(
+        buffer.caret(),
+        5,
+        "the Han run after the Latin did not stand alone"
+    );
+    buffer.word_left();
     assert_eq!(
         buffer.caret(),
         1,
@@ -67,47 +71,164 @@ fn given_mixed_han_and_latin_when_moving_back_by_word_then_the_latin_run_stays_w
 }
 
 #[rstest]
-fn given_han_punctuation_when_moving_back_by_word_then_the_mark_stops_at_the_mark() {
-    let mut buffer = Buffer::new("你好，世界。");
-    buffer.last();
-    buffer.word_left();
-    assert_eq!(buffer.caret(), 5, "the full stop was swallowed by 界");
-    buffer.word_left();
-    assert_eq!(buffer.caret(), 4, "the whole run of Han went back at once");
+fn given_mixed_han_and_latin_when_moving_forward_by_word_then_each_script_is_a_word() {
+    let mut buffer = Buffer::new("用rust写代码");
+    buffer.first();
+    buffer.word_right();
+    assert_eq!(
+        buffer.caret(),
+        1,
+        "the Han character swallowed the Latin run"
+    );
+    buffer.word_right();
+    assert_eq!(
+        buffer.caret(),
+        5,
+        "the Latin run did not stop at the next script"
+    );
+    buffer.word_right();
+    assert_eq!(buffer.caret(), 8, "the Han run was not one word");
 }
 
 #[rstest]
-fn given_a_han_sentence_when_killing_a_word_then_one_character_goes() {
+fn given_han_punctuation_when_moving_back_by_word_then_the_punctuation_is_skipped() {
+    let mut buffer = Buffer::new("你好，世界。");
+    buffer.last();
+    buffer.word_left();
+    assert_eq!(
+        buffer.caret(),
+        3,
+        "the full stop was not crossed with the word"
+    );
+    buffer.word_left();
+    assert_eq!(buffer.caret(), 0, "the whole run of Han went back at once");
+}
+
+#[rstest]
+fn given_han_punctuation_when_moving_forward_by_word_then_the_punctuation_is_skipped() {
+    let mut buffer = Buffer::new("你好，世界。");
+    buffer.first();
+    buffer.word_right();
+    assert_eq!(buffer.caret(), 2, "the word did not stop before the comma");
+    buffer.word_right();
+    assert_eq!(buffer.caret(), 5, "the comma was a stop of its own");
+}
+
+#[rstest]
+fn given_a_word_when_moving_forward_by_word_then_the_blanks_behind_it_stay() {
+    let mut buffer = Buffer::new("one two");
+    buffer.first();
+    buffer.word_right();
+    assert_eq!(buffer.caret(), 3, "the space was taken with the word");
+    buffer.word_right();
+    assert_eq!(buffer.caret(), 7, "the second word went past the buffer");
+}
+
+#[rstest]
+fn given_a_han_sentence_when_killing_a_word_then_the_han_run_goes() {
     let mut buffer = Buffer::new("你好，世界。");
     buffer.first();
     let killed = buffer.kill_word(true);
-    assert_eq!(killed, "你", "a whole sentence was killed as one word");
-    assert_eq!(buffer.text(), "好，世界。");
+    assert_eq!(killed, "你好", "a whole sentence was killed as one word");
+    assert_eq!(buffer.text(), "，世界。");
 }
 
 #[rstest]
-fn given_a_han_sentence_when_killing_backward_a_word_then_only_the_mark_behind_goes() {
+fn given_a_han_sentence_when_killing_a_word_from_the_punctuation_then_the_next_word_goes() {
+    let mut buffer = Buffer::new("你好，世界。");
+    buffer.set_caret(2);
+    let killed = buffer.kill_word(true);
+    assert_eq!(killed, "，世界", "the punctuation was left behind");
+    assert_eq!(buffer.text(), "你好。");
+}
+
+#[rstest]
+fn given_a_han_sentence_when_killing_backward_a_word_then_the_word_and_the_mark_go() {
     let mut buffer = Buffer::new("你好，世界。");
     buffer.last();
     let killed = buffer.kill_word(false);
-    assert_eq!(killed, "。", "the whole sentence came back as one word");
-    assert_eq!(buffer.text(), "你好，世界");
+    assert_eq!(killed, "世界。", "the full stop was left behind");
+    assert_eq!(buffer.text(), "你好，");
 }
 
 #[rstest]
-fn given_a_han_sentence_when_killing_backward_twice_then_one_character_goes_each_time() {
+fn given_a_han_run_when_killing_backward_twice_then_the_whole_run_goes_at_once() {
     let mut buffer = Buffer::new("任务队列");
     buffer.last();
-    assert_eq!(buffer.kill_word(false), "列");
-    assert_eq!(buffer.kill_word(false), "队");
-    assert_eq!(buffer.text(), "任务");
+    assert_eq!(buffer.kill_word(false), "任务队列");
+    assert_eq!(buffer.kill_word(false), "");
+    assert_eq!(buffer.text(), "");
 }
 
 #[rstest]
-fn given_a_han_run_when_copying_the_word_then_one_character_is_copied() {
+fn given_a_han_run_when_copying_the_word_then_the_whole_run_is_copied() {
     let mut buffer = Buffer::new("任务队列");
     buffer.first();
-    assert_eq!(buffer.copy_word(), "任");
+    assert_eq!(buffer.copy_word(), "任务队列");
+}
+
+#[rstest]
+fn given_a_latin_and_han_sentence_when_copying_the_word_then_the_punctuation_comes_along() {
+    let mut buffer = Buffer::new("你好，世界。");
+    buffer.set_caret(2);
+    assert_eq!(buffer.copy_word(), "，世界");
+}
+
+#[rstest]
+fn given_a_run_of_kana_when_moving_forward_by_word_then_katakana_splits_off_hiragana() {
+    let chars: Vec<char> = "かなカナ".chars().collect();
+    assert_eq!(word_end(&chars, 0), 2, "hiragana and katakana ran together");
+    assert_eq!(word_start(&chars, 4), 2, "the katakana did not stand alone");
+}
+
+#[rstest]
+fn given_katakana_before_hiragana_when_moving_forward_by_word_then_the_run_is_one_word() {
+    let chars: Vec<char> = "カナかな".chars().collect();
+    assert_eq!(
+        word_end(&chars, 0),
+        4,
+        "the step from katakana into hiragana is a boundary"
+    );
+}
+
+#[rstest]
+fn given_han_before_kana_when_the_word_is_read_then_the_kana_stays_with_the_han() {
+    let chars: Vec<char> = "你かな".chars().collect();
+    assert_eq!(word_span(&chars, 0), Some((0, 3)));
+}
+
+#[rstest]
+fn given_han_before_hangul_when_the_word_is_read_then_the_scripts_part() {
+    let chars: Vec<char> = "你한".chars().collect();
+    assert_eq!(word_span(&chars, 0), Some((0, 1)));
+    assert_eq!(word_span(&chars, 1), Some((1, 2)));
+}
+
+#[rstest]
+fn given_an_underscore_between_letters_when_the_word_is_read_then_it_is_not_a_word_char() {
+    let chars: Vec<char> = "a_b".chars().collect();
+    assert_eq!(word_span(&chars, 0), Some((0, 1)));
+    assert_eq!(word_start(&chars, 3), 2);
+}
+
+#[rstest]
+fn given_a_mark_that_combines_when_the_word_is_read_then_it_stays_with_its_base() {
+    let chars: Vec<char> = "a\u{301}b".chars().collect();
+    assert_eq!(word_span(&chars, 0), Some((0, 3)));
+}
+
+#[rstest]
+fn given_a_digit_run_before_han_when_moving_by_word_then_the_scripts_part() {
+    let mut buffer = Buffer::new("2001年");
+    buffer.last();
+    buffer.word_left();
+    assert_eq!(
+        buffer.caret(),
+        4,
+        "the year and the Han character were one word"
+    );
+    buffer.word_left();
+    assert_eq!(buffer.caret(), 0, "the digits were not one word");
 }
 
 #[rstest]

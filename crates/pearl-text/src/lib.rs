@@ -26,6 +26,7 @@ mod keymap;
 mod pattern;
 mod plain;
 mod search;
+mod words;
 
 pub use buffer::Buffer;
 pub use dispatch::{execute, plain_handle};
@@ -34,3 +35,4 @@ pub use keymap::{Encoding, KeyMap, Unreachable, help, plain, plain_help};
 pub use pattern::{Pattern, PatternError, PatternMatch, ReplacementStyle, expand_replacement};
 pub use plain::Plain;
 pub use search::{Needle, Query, find, find_all};
+pub use words::{word_end, word_span, word_start};
